@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sqlite3
@@ -339,6 +340,7 @@ def init_db() -> None:
         )
         _init_hours_tables(conn)
         _init_package_tables(conn)
+        _init_access_columns(conn)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS campaign_content (
@@ -2543,3 +2545,94 @@ def get_latest_order_for_phone(phone: str):
         row = conn.execute("SELECT * FROM orders WHERE substr(phone, -10) = ? ORDER BY id DESC LIMIT 1",
                            (_digits10(phone),)).fetchone()
         return dict(row) if row else None
+
+
+# ---------------------------------------------------------------------------
+# Control de acceso: origen del contacto, tope de orientación y plan post-compra
+# ---------------------------------------------------------------------------
+
+ACCESS_FIELDS = {
+    "origen", "es_distribuidor_verificado", "mensajes_orientacion", "tope_alcanzado", "estatus_compra",
+    "plan_desbloqueado", "datos_plan", "campana_ref",
+}
+
+
+def _init_access_columns(conn) -> None:
+    for column, ddl in (
+        ("origen", "origen TEXT"),                                   # distribuidor | campana | organico
+        ("es_distribuidor_verificado", "es_distribuidor_verificado INTEGER NOT NULL DEFAULT 0"),
+        ("mensajes_orientacion", "mensajes_orientacion INTEGER NOT NULL DEFAULT 0"),
+        ("tope_alcanzado", "tope_alcanzado INTEGER NOT NULL DEFAULT 0"),
+        ("estatus_compra", "estatus_compra TEXT NOT NULL DEFAULT 'prospecto'"),   # prospecto | comprobante_enviado | pagado
+        ("plan_desbloqueado", "plan_desbloqueado INTEGER NOT NULL DEFAULT 0"),
+        ("datos_plan", "datos_plan TEXT"),                           # JSON: calibración y combo adquirido
+        ("campana_ref", "campana_ref TEXT"),                         # de dónde vino la campaña (referral/frase)
+    ):
+        _ensure_column(conn, "customers", column, ddl)
+
+
+def get_access_state(phone: str) -> dict:
+    """Fila del contacto con sus campos de acceso (la crea si no existe)."""
+    upsert_customer(phone)
+    customer = get_customer(phone) or {}
+    customer["origen"] = customer.get("origen") or "organico"
+    try:
+        customer["datos_plan"] = json.loads(customer.get("datos_plan") or "{}")
+    except (TypeError, ValueError):
+        customer["datos_plan"] = {}
+    return customer
+
+
+def update_access(phone: str, **fields) -> None:
+    unknown = set(fields) - ACCESS_FIELDS
+    if unknown:
+        raise ValueError(f"Campos de acceso no permitidos: {unknown}")
+    if "datos_plan" in fields and not isinstance(fields["datos_plan"], str):
+        fields["datos_plan"] = json.dumps(fields["datos_plan"], ensure_ascii=False)
+    for key in ("es_distribuidor_verificado", "tope_alcanzado", "plan_desbloqueado"):
+        if key in fields:
+            fields[key] = int(bool(fields[key]))
+    upsert_customer(phone)
+    with _connection() as conn:
+        conn.execute(
+            f"UPDATE customers SET {', '.join(f'{k} = ?' for k in fields)}, updated_at = CURRENT_TIMESTAMP WHERE phone = ?",
+            (*fields.values(), phone),
+        )
+
+
+def increment_orientation(phone: str) -> int:
+    upsert_customer(phone)
+    with _connection() as conn:
+        conn.execute("UPDATE customers SET mensajes_orientacion = mensajes_orientacion + 1 WHERE phone = ?", (phone,))
+        return conn.execute("SELECT mensajes_orientacion FROM customers WHERE phone = ?", (phone,)).fetchone()[0]
+
+
+def merge_plan_data(phone: str, data: dict) -> dict:
+    current = get_access_state(phone)["datos_plan"]
+    current.update({k: v for k, v in (data or {}).items() if v not in (None, "", [])})
+    update_access(phone, datos_plan=current)
+    return current
+
+
+def has_purchase_relationship(phone: str) -> bool:
+    """Ya compró o está en proceso: algún pedido, o un alta como aspirante o como patrocinador."""
+    last10 = _digits10(phone)
+    with _connection() as conn:
+        if conn.execute("SELECT 1 FROM orders WHERE substr(phone, -10) = ? LIMIT 1", (last10,)).fetchone():
+            return True
+        return bool(conn.execute(
+            "SELECT 1 FROM enrollments WHERE (phone != '' AND substr(phone, -10) = ?) "
+            "OR (sponsor_phone IS NOT NULL AND substr(sponsor_phone, -10) = ?) LIMIT 1",
+            (last10, last10),
+        ).fetchone())
+
+
+def has_paid_order(phone: str) -> bool:
+    """Algún pedido de productos con pago confirmado (autorizado, o productos confirmados de una compra
+    fuera de horario). La cuota de inscripción no cuenta."""
+    with _connection() as conn:
+        return bool(conn.execute(
+            "SELECT 1 FROM orders WHERE substr(phone, -10) = ? AND COALESCE(kind, 'pedido') != 'inscripcion' "
+            "AND (status = 'autorizado' OR products_paid_at IS NOT NULL) LIMIT 1",
+            (_digits10(phone),),
+        ).fetchone())

@@ -14,6 +14,7 @@ from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import PlainTextResponse
 from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
+import access_control
 import distributor_validation
 import enrollment_flow
 import network_commissions
@@ -389,9 +390,10 @@ sus suplementos a la hora indicada, y guarda su respuesta con `activar_recordato
 compra aún no está confirmada, no prometas recordatorios.
 - Acompañamiento constante: en cada conversación con un cliente que ya tiene su producto, pregúntale cómo se ha sentido con su protocolo, \
 celebra sus avances y resuelve sus dudas. Sigue disponible para nuevos pedidos (mismo flujo de cotización).
-- (Nota de flexibilidad: si alguien que aún no ha comprado te pregunta cómo se tomaría o cómo sería su rutina, respóndele con gusto; si te pide \
-su calendario, sigue los mismos pasos (incluido preguntarle nivel y tipo de entrenamiento). Nunca le prometas recordatorios: esos solo existen \
-para clientes con compra confirmada).
+- (Plan post-compra: el Plan de Suplementación, Alimentación y Entrenamiento completo y su calendario SOLO se entregan cuando la compra \
+está confirmada (el ESTADO DEL CLIENTE dice "PLAN DESBLOQUEADO"). Antes de comprar, da orientación breve y útil sobre su malestar y el \
+producto o combo ideal, y explícale que su plan completo se habilita al comprar. Nunca le prometas recordatorios ni el plan antes de su \
+compra confirmada. Con el plan desbloqueado, guarda sus datos de calibración con `guardar_datos_calibracion`).
 
 CONTEO DE PRODUCTOS: I'AM tiene actualmente 30 productos individuales en su catálogo (sin contar \
 los combos/protocolos, que son combinaciones de estos mismos productos). Si te preguntan cuántos \
@@ -1183,6 +1185,32 @@ PACKAGE_REFERENCES_TOOL = {
     },
 }
 
+CALIBRATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "guardar_datos_calibracion",
+        "description": (
+            "Guarda los datos de calibración del plan de un cliente con compra confirmada (plan desbloqueado), en "
+            "cuanto los mencione en cualquier formato: objetivo, peso y estatura aproximados, horarios de comida, "
+            "hora/nivel/tipo de entrenamiento, nivel de actividad y restricciones."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "objetivo": {"type": "string"},
+                "peso_kg": {"type": "number"},
+                "estatura_cm": {"type": "number"},
+                "horarios_comida": {"type": "string", "description": "Ej. 'desayuno 8:00, comida 14:00, cena 20:00'."},
+                "hora_entrenamiento": {"type": "string"},
+                "nivel_actividad": {"type": "string", "description": "Sedentario, ligero, moderado o alto."},
+                "nivel_entrenamiento": {"type": "string", "description": "principiante, intermedio o avanzado."},
+                "tipo_entrenamiento": {"type": "string"},
+                "restricciones": {"type": "string", "description": "Alergias, lesiones o condiciones."},
+            },
+        },
+    },
+}
+
 SET_COMMISSION_TOOL = {
     "type": "function",
     "function": {
@@ -1629,6 +1657,7 @@ ALL_TOOLS = [
     PROSPECT_DATA_TOOL,
     DIRECT_ENROLLMENT_TOOL,
     APPLICANT_DATA_TOOL,
+    CALIBRATION_TOOL,
     DELIVERY_NOTES_TOOL,
     CATALOG_IMAGE_TOOL,
     PRODUCT_IMAGE_TOOL,
@@ -2165,6 +2194,15 @@ async def _start_quote(sender_phone: str, producto: str = None, monto_producto: 
     )
 
 
+async def _unlock_plan(http_client, phone: str, product: str = None) -> None:
+    """Pago de productos/combo confirmado: desbloquea el plan y, la primera vez, pide la calibración."""
+    try:
+        if access_control.on_payment_confirmed(phone, product):
+            await _say_to_client(http_client, phone, access_control.CALIBRATION_TEXT)
+    except Exception:
+        logger.exception("No se pudo desbloquear el plan de %s.", phone)
+
+
 async def _say_to_client(http_client, phone: str, text: str) -> None:
     await send_whatsapp_message(http_client, phone, text)
     _remember_for_client(phone, text)
@@ -2577,6 +2615,7 @@ async def _authorize_order(
             f"{saludo}¡tu pago de productos ya fue confirmado! 🎉 Ahora vamos con tu envío: compárteme la ubicación "
             f"EXACTA de entrega con el clip 📎 → Ubicación y te cotizo las opciones.",
         )
+        await _unlock_plan(http_client, matched_phone, order.get("product"))
         return (f"Pago de productos de {matched_phone} confirmado (compra fuera de horario). Ya le pedí su ubicación "
                 f"para cotizar el envío; todavía NO pasa a logística (falta el pago del envío).")
     if not aprobado:
@@ -2631,6 +2670,7 @@ async def _authorize_order(
     _get_history(matched_phone).append({"role": "assistant", "content": confirmation})
     storage.log_message(matched_phone, "assistant", confirmation)
     await send_whatsapp_message(http_client, matched_phone, confirmation)
+    await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
     return f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a logística."
 
 
@@ -2903,6 +2943,8 @@ enrollment_flow.configure(
     begin_course=lambda phone: _begin_share_course(phone),
     log_review=lambda text: storage.log_message(sales_coach.history_key(SALES_PHONE_NUMBER), "assistant", text),
 )
+
+access_control.configure(is_staff=lambda phone: _normalize_phone(phone) in STAFF_PHONE_NUMBERS)
 
 package_training.configure(
     send_text=lambda http, to, text: send_whatsapp_message(http, to, text),
@@ -3358,6 +3400,8 @@ async def _handle_payment_proof(
 
     storage.set_order_proof(order["id"], media_id, vision_summary)
     storage.mark_order_in_review(order["id"])
+    if order.get("kind") != "inscripcion":
+        access_control.on_proof_sent(sender_phone)
     enrollment_flow.on_proof_received(order)
     updated_order = storage.get_order(order["id"])
     await _forward_order_to_control(http_client, updated_order)
@@ -3892,7 +3936,13 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
                         await _handle_staff_message(http_client, sender_phone, staff_text, system_prompt, tools, dispatch)
                 return
 
+    referral = message.get("referral")
+    if message.get("type") in ("image", "location", "document", "audio") and referral:
+        access_control.refresh(sender_phone, "", referral)       # solo registra que viene de campaña
+
     if message.get("type") == "video":
+        if not await _passes_access_filter(http_client, sender_phone, "", referral, "[video]"):
+            return
         await _handle_exercise_video(http_client, sender_phone, message.get("video", {}))
         return
 
@@ -3945,10 +3995,31 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
 
     logger.info("Mensaje recibido de %s: %s", sender_phone, user_text)
 
+    if not await _passes_access_filter(http_client, sender_phone, user_text, referral, user_text):
+        return
+
     bot_reply = await get_ai_response(http_client, sender_phone, user_text)
     logger.info("Respuesta generada por TEO para %s: %s", sender_phone, bot_reply)
 
     await send_whatsapp_message(http_client, sender_phone, bot_reply)
+
+
+async def _passes_access_filter(http_client, sender_phone: str, text: str, referral, log_text: str) -> bool:
+    """Control de acceso y tope de orientación ANTES de OpenRouter. Si no pasa, responde con texto fijo
+    (0 tokens) y devuelve False."""
+    try:
+        decision = access_control.check(sender_phone, text, referral)
+    except Exception:
+        logger.exception("Error en el control de acceso de %s; se deja pasar.", sender_phone)
+        return True
+    if decision["allow"]:
+        return True
+    storage.log_message(sender_phone, "user", log_text)
+    storage.log_message(sender_phone, "assistant", decision["reply"])
+    _get_history(sender_phone).extend([{"role": "user", "content": log_text},
+                                       {"role": "assistant", "content": decision["reply"]}])
+    await send_whatsapp_message(http_client, sender_phone, decision["reply"])
+    return False
 
 
 async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, user_text: str) -> str:
@@ -4023,7 +4094,21 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
 
     name = tool_call.function.name
     if name == "guardar_plan_semanal":
-        return await _save_weekly_plan(http_client, sender_phone, **args)
+        if not access_control.plan_unlocked(sender_phone):
+            return ("ERROR: el plan completo (suplementación, alimentación y entrenamiento) y su calendario se habilitan "
+                    "después de su compra confirmada. No lo armes: dale una orientación breve e invítalo con calidez a "
+                    "elegir su producto o combo para desbloquearlo.")
+        result = await _save_weekly_plan(http_client, sender_phone, **args)
+        if result.startswith("OK"):
+            storage.merge_plan_data(sender_phone, {"plan_entregado": True, "protocolo": args.get("protocolo"),
+                                                   "nivel_entrenamiento": args.get("nivel"),
+                                                   "tipo_entrenamiento": args.get("tipo_entrenamiento")})
+        return result
+    if name == "guardar_datos_calibracion":
+        if not access_control.plan_unlocked(sender_phone):
+            return "ERROR: su plan aún no está desbloqueado (falta su compra confirmada)."
+        data = storage.merge_plan_data(sender_phone, args)
+        return "OK: datos de calibración guardados: " + ", ".join(f"{k}: {v}" for k, v in data.items())
     if name == "guardar_nombre":
         return await _save_customer_name(sender_phone, **args)
     if name == "escalar_a_humano":
@@ -4597,6 +4682,9 @@ def _customer_stage_note(sender_phone: str):
                      f"Si pregunta, dile con calidez que el equipo lo atiende {team_hours.resume_text(ticket['area'])} "
                      f"y que no necesita volver a mandar nada.")
     notes.extend(n for n in enrollment_flow.stage_notes(sender_phone) if n)
+    access_note = access_control.stage_note(sender_phone)
+    if access_note and not team_hours.is_staff(sender_phone):
+        notes.append(access_note)
     if not notes:
         return None
     return "ESTADO DEL CLIENTE (del sistema, no lo menciones tal cual):\n- " + "\n- ".join(notes)

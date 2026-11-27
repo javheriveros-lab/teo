@@ -15,6 +15,7 @@ from fastapi.responses import PlainTextResponse
 from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
 import access_control
+import delivery_learning
 import distributor_validation
 import enrollment_flow
 import network_commissions
@@ -80,14 +81,14 @@ BANK_DETAILS_TEXT = (
 # el número que usábamos para "logística" era el de la CEO (Alma), y el que usábamos para
 # "cotización" era el de Ventas (Belén); ambos roles operativos pasan ahora a Armando.
 CEO_PHONE_NUMBER = "525546387837"        # Alma Benítez — CEO (reporte ejecutivo, Fase 2 — sin uso activo aún)
-LOGISTICS_PHONE_NUMBER = "525540336638"  # Armando — Logística, verificación de cotizaciones y puntos de entrega
+LOGISTICS_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("ARMANDO_PHONE", "")) or "525540336638"  # Armando — Logística, verificación de cotizaciones y puntos de entrega
 CONTROL_PHONE_NUMBERS = {                # Araceli Benítez y Benjamín — Contraloría, Finanzas y Cartera
     "525576649653",
     "525543020066",
 }
 # Ara es la única que recibe y valida los reportes de comisiones y manda los comprobantes de pago a líderes.
 ARA_PHONE_NUMBER = "525576649653"        # Araceli Benítez — Control; comisiones de red
-SALES_PHONE_NUMBER = "525535867303"      # Belén Figueroa — Ventas e inscripciones
+SALES_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("BELEN_PHONE", "")) or "525535867303"      # Belén Figueroa — Ventas e inscripciones
 CEDIS_PHONE_NUMBER = "525545862291"      # Yeni — CEDIS Chimalhuacán, inscripciones
 TRAINING_PHONE_NUMBER = "525616025073"   # Rubén — Capacitación (Fase 2 — sin uso activo aún)
 MARKETING_PHONE_NUMBER = "528148235356"  # Jacob Riveros — Marketing (Fase 2 — sin uso activo aún)
@@ -1274,14 +1275,37 @@ LIST_PENDING_DISCOUNTS_TOOL = {
     },
 }
 
+DELIVERY_PREFERENCE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "registrar_preferencia_entrega",
+        "description": (
+            "Guarda cómo prefiere recibir sus pedidos el cliente cuando lo mencione (ej. 'siempre recojo en el "
+            "CEDIS', 'mándamelo por Uber', 'nos vemos en Metro Pantitlán', 'a domicilio por paquetería', 'después "
+            "de las 6'). Solo registra el hábito; no cambia el orden del pedido."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "metodo": {"type": "string", "enum": ["domicilio", "metro", "uber", "recoger_cedis", "otro"]},
+                "detalle": {"type": "string", "description": "Estación, punto, CEDIS o dirección habitual."},
+                "horario": {"type": "string", "description": "Horario habitual de entrega, si lo dice."},
+            },
+            "required": ["metodo"],
+        },
+    },
+}
+
 CHOOSE_SHIPPING_TOOL = {
     "type": "function",
     "function": {
         "name": "elegir_envio",
         "description": (
             "Úsala en cuanto el cliente elija una de las opciones de envío ya cotizadas (Estafeta "
-            "Terrestre, Estafeta Express, FedEx Terrestre, FedEx Express, o Punto de Encuentro Metro CDMX "
-            "si aparece disponible). Devuelve los datos bancarios con el monto total a pagar (producto + envío)."
+            "Terrestre, Estafeta Express, FedEx Terrestre, FedEx Express, Punto de Encuentro Metro CDMX "
+            "si aparece disponible, u otra opción que el equipo le haya ofrecido). Devuelve los datos bancarios con "
+            "el monto a pagar. Si pide un método que no está en sus opciones (Uber, recoger en CEDIS, otra estación), "
+            "llámala igual con lo que pidió: el sistema avisa a Armando y a Belén para confirmarlo."
         ),
         "parameters": {
             "type": "object",
@@ -1291,6 +1315,13 @@ CHOOSE_SHIPPING_TOOL = {
                     "description": (
                         "Nombre exacto de la opción de envío elegida (ej. 'Estafeta Terrestre', "
                         "'FedEx Express', 'Punto de Encuentro Metro (CDMX)')."
+                    ),
+                },
+                "opcion_respaldo": {
+                    "type": "string",
+                    "description": (
+                        "Solo si pide un método no cotizado (Uber, CEDIS…) y dice qué opción cotizada quiere si no se "
+                        "puede o sale caro (ej. 'si no, FedEx Express'): nombre exacto de esa opción cotizada."
                     ),
                 },
             },
@@ -1659,6 +1690,7 @@ ALL_TOOLS = [
     APPLICANT_DATA_TOOL,
     CALIBRATION_TOOL,
     DELIVERY_NOTES_TOOL,
+    DELIVERY_PREFERENCE_TOOL,
     CATALOG_IMAGE_TOOL,
     PRODUCT_IMAGE_TOOL,
     PRODUCT_DETAIL_TOOL,
@@ -1973,7 +2005,8 @@ async def _cancel_discount_validation(http_client, sender_phone: str, **_ignored
         f"{order.get('distributor_id')}.",
     )
     if order.get("status") == "pendiente_pago":
-        return await _choose_shipping(sender_phone, opcion=order.get("shipping_choice"), _allow_repeat=True)
+        return await _choose_shipping(sender_phone, opcion=order.get("shipping_choice"), _allow_repeat=True,
+                                      http_client=http_client)
     return "OK: validación cancelada; sigue con la cotización a precio público."
 
 
@@ -2247,6 +2280,12 @@ def _package_reference_block(order: dict) -> str:
     return f"{line}\n\n" if line else ""
 
 
+def _delivery_learning_block(order: dict) -> str:
+    lines = [line for line in (delivery_learning.habit_line(order["phone"]),
+                               delivery_learning.price_reference_line(order)) if line]
+    return "\n".join(lines) + "\n\n" if lines else ""
+
+
 async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict) -> None:
     customer = storage.get_customer(order["phone"])
     name = customer.get("name") if customer else None
@@ -2279,11 +2318,14 @@ async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict
         f"Ubicación de destino: {maps_link}\n\n"
         f"{metro_line}"
         f"{_package_reference_block(order)}"
+        f"{_delivery_learning_block(order)}"
         f"Opciones calculadas:\n{options_text}\n\n"
         f"Para aprobar, responde con el teléfono del cliente (ej. \"aprobado {order['phone']}\"). Si "
-        f"quieres ajustar el precio final, inclúyelo (ej. \"aprobado {order['phone']}, precio final $350\")."
+        f"quieres ajustar el precio final, inclúyelo (ej. \"aprobado {order['phone']}, precio final $350\"). "
+        f"Este aviso les llega a Armando y a Belén: vale la primera respuesta."
     )
-    await send_whatsapp_message(http_client, LOGISTICS_PHONE_NUMBER, summary)
+    await delivery_learning.notify_team(http_client, order["id"], "cotizacion", delivery_learning.location_key(order),
+                                        summary)
 
 
 async def _handle_quote_location(
@@ -2325,11 +2367,12 @@ async def _handle_quote_location(
             "Cotización %s excede el peso facturable estándar (%s kg) — escalada sin opciones automáticas.",
             order["id"], billing["peso_facturable_kg"],
         )
-        await send_whatsapp_message(
-            http_client, LOGISTICS_PHONE_NUMBER,
+        await delivery_learning.notify_team(
+            http_client, order["id"], "cotizacion_manual", delivery_learning.location_key(updated_order),
             f"⚠️ Cotización fuera de rango estándar (peso facturable {billing['peso_facturable_kg']} kg, "
-            f"límite {shipping.MAX_BILLABLE_WEIGHT_KG} kg). Cliente {order['phone']}, producto "
-            f"{order.get('product') or 'no especificado'}. Este pedido necesita cotización manual.",
+            f"límite {shipping.MAX_BILLABLE_WEIGHT_KG} kg). Cliente {delivery_learning.customer_label(order)}, producto "
+            f"{order.get('product') or 'no especificado'}. Este pedido necesita cotización manual.\n"
+            f"Ubicación:\n{delivery_learning.location_text(updated_order)}",
         )
         reply = (
             "Tu pedido es más grande de lo habitual, así que un asesor te va a contactar directamente para "
@@ -2355,15 +2398,29 @@ async def _handle_quote_location(
     await send_whatsapp_message(http_client, sender_phone, reply)
 
 
+async def _notify_quote_resolution(http_client, order: dict, approved_by: str, action: str) -> None:
+    if not approved_by:
+        return
+    try:
+        who = delivery_learning._staff_name(approved_by)
+        await delivery_learning.notify_team(
+            http_client, order["id"], "cotizacion_resuelta", delivery_learning.location_key(order),
+            f"ℹ️ {who} {action} la cotización de envío de {order['phone']}; ya no hace falta que la revises.",
+            exclude=approved_by)
+    except Exception:
+        logger.exception("No se pudo avisar la resolución de la cotización %s.", order.get("id"))
+
+
 async def _approve_quote(
     http_client: httpx.AsyncClient,
     telefono_cliente: str = None,
     aprobado: bool = None,
     precio_final: float = None,
     motivo_rechazo: str = None,
+    approved_by: str = None,
 ) -> str:
-    """Ejecutado solo desde el flujo del número de cotización humano, nunca desde la
-    conversación con el cliente."""
+    """Ejecutado solo desde el flujo de staff (Armando o Belén), nunca desde la conversación con el
+    cliente. La primera respuesta es la que vale; al otro se le avisa."""
     client_digits = re.sub(r"\D", "", telefono_cliente or "")
     if not client_digits:
         return "No pude identificar el teléfono del cliente, inclúyelo de nuevo (solo dígitos)."
@@ -2385,6 +2442,7 @@ async def _approve_quote(
     if not aprobado:
         storage.reject_quote(matched_phone, motivo_rechazo)
         logger.info("Cotización de %s RECHAZADA. Motivo: %s", matched_phone, motivo_rechazo or "-")
+        await _notify_quote_resolution(http_client, order, approved_by, f"marcó por ajustar ({motivo_rechazo or 'sin motivo'})")
         await send_whatsapp_message(
             http_client, matched_phone,
             "Estamos ajustando tu cotización de envío, en un momento te la mando actualizada.",
@@ -2405,6 +2463,8 @@ async def _approve_quote(
         "Cotización de %s APROBADA%s.", matched_phone,
         f" con precio final {precio_final}" if precio_final is not None else "",
     )
+    await _notify_quote_resolution(http_client, order, approved_by,
+                                   "aprobó" + (f" con precio final ${precio_final:,.0f}" if precio_final is not None else ""))
 
     options = json.loads(updated_order.get("shipping_options_json") or "[]")
     options_text = "\n".join(f"- {o['nombre']}: ${o['precio']} ({o['eta']})" for o in options)
@@ -2418,7 +2478,8 @@ async def _approve_quote(
     return f"Cotización de {matched_phone} aprobada y enviada al cliente."
 
 
-async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat: bool = False) -> str:
+async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat: bool = False,
+                           http_client=None, opcion_respaldo: str = None) -> str:
     order = storage.get_active_order(sender_phone)
     allowed = ("cotizado", "pendiente_pago") if _allow_repeat else ("cotizado",)
     if not order or order.get("status") not in allowed:
@@ -2426,15 +2487,44 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
 
     options = json.loads(order.get("shipping_options_json") or "[]")
     chosen = next((o for o in options if o["nombre"].strip().lower() == (opcion or "").strip().lower()), None)
+    requested_method = delivery_learning.classify_method(opcion)
+    if not chosen and requested_method in ("metro", "uber", "recoger_cedis"):
+        same = [o for o in options if delivery_learning.classify_method(o["nombre"]) == requested_method]
+        chosen = same[0] if len(same) == 1 else None
     if not chosen:
         nombres = ", ".join(o["nombre"] for o in options)
+        if requested_method != "domicilio" and (opcion or "").strip():
+            fallback = next((o for o in options if o["nombre"].strip().lower() == (opcion_respaldo or "").strip().lower()),
+                            None)
+            storage.set_shipping_request(order["id"], opcion.strip(), fallback["nombre"] if fallback else None)
+            if http_client is not None:
+                await delivery_learning.on_unlisted_method(http_client, order, opcion.strip(), fallback)
+            fallback_note = (
+                f" Quedó registrado su respaldo '{fallback['nombre']}': si el equipo dice que no se puede, el sistema le "
+                f"manda automáticamente su total (producto + envío por {fallback['nombre']}) con los datos de pago; "
+                f"díselo así." if fallback else
+                (f" OJO: su respaldo '{opcion_respaldo}' no coincide con las opciones cotizadas; pregúntale cuál de "
+                 f"ellas sería." if opcion_respaldo else "")
+            )
+            return (
+                f"OK: el cliente pidió '{opcion}', que no está entre sus opciones cotizadas ({nombres}). Ya avisé a "
+                f"Armando y a Belén para que confirmen si es posible y su costo; dile que en breve le confirmamos por "
+                f"aquí. Mientras, puede elegir una de las opciones cotizadas si lo prefiere. NO des datos bancarios ni "
+                f"total todavía y NO inventes precios." + fallback_note
+            )
         return f"ERROR: no reconozco esa opción de envío. Las opciones válidas son: {nombres}."
 
     storage.set_shipping_choice(order["id"], chosen["nombre"], chosen["precio"], chosen["eta"])
+    storage.set_shipping_request(order["id"], None, None)
     logger.info(
         "Cliente %s eligió envío '%s' ($%s) para la orden %s.",
         sender_phone, chosen["nombre"], chosen["precio"], order["id"],
     )
+    if http_client is not None:
+        try:
+            await delivery_learning.on_method_chosen(http_client, storage.get_order(order["id"]), chosen)
+        except Exception:
+            logger.exception("No se pudo avisar el método de envío del pedido %s.", order["id"])
 
     if order.get("discount_status") == "pendiente":
         return (
@@ -2464,6 +2554,62 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
         f"monto total a pagar (producto + envío) es {total_text}:\n\n{BANK_DETAILS_TEXT}\n\nDespués de eso, "
         f"pídele al cliente su comprobante de pago (foto o captura)."
     )
+
+
+def _shipping_payment_message(order: dict, chosen: dict) -> str:
+    """Texto al cliente con el monto a pagar de la opción elegida (producto + envío, o solo envío)."""
+    if order.get("discount_status") == "pendiente":
+        return (f"Tu envío por {chosen['nombre']} quedó registrado. Tu beneficio de distribuidor sigue en validación; en "
+                f"cuanto quede, te llega por aquí tu total con los datos de pago.")
+    product, ship = _parse_money(order.get("amount_expected")), _parse_money(chosen["precio"])
+    if order.get("products_paid_at"):
+        return (f"Tu envío por *{chosen['nombre']}* ({chosen['eta']}) queda en *${ship:,.0f}*. Tus productos ya están "
+                f"pagados, así que solo transfieres el envío:\n\n{BANK_DETAILS_TEXT}\n\nCuando lo hagas, mándame aquí "
+                f"la captura.")
+    total = f"${product + ship:,.0f}" if product is not None and ship is not None else f"tu producto más ${ship:,.0f}"
+    return (f"Tu envío por *{chosen['nombre']}* ({chosen['eta']}): ${ship:,.0f}. Total a pagar (producto + envío): "
+            f"*{total}*.\n\nDatos para tu transferencia:\n\n{BANK_DETAILS_TEXT}\n\nCuando la hagas, mándame aquí la "
+            f"captura de tu comprobante.")
+
+
+async def _reject_shipping_option(http_client, telefono_cliente: str = None, motivo: str = None,
+                                  rejected_by: str = None, **_ignored) -> str:
+    """Armando o Belén dicen que el método no cotizado no se puede (o sale muy caro): si el cliente dejó un
+    respaldo, se le cobra con él automáticamente; si no, se le pide que elija una opción cotizada."""
+    digits = re.sub(r"\D", "", telefono_cliente or "")
+    if not digits:
+        return "Necesito el teléfono del cliente."
+    order = None
+    for candidate in (digits, f"521{digits[-10:]}", f"52{digits[-10:]}", digits[-10:]):
+        order = storage.get_active_order(candidate)
+        if order:
+            break
+    if not order or order.get("status") != "cotizado" or not order.get("shipping_request"):
+        return f"No encontré una solicitud de envío pendiente para {telefono_cliente}."
+    phone, requested, fallback = order["phone"], order["shipping_request"], order.get("shipping_fallback")
+    reason = motivo or "por ahora no es posible"
+    who = delivery_learning._staff_name(rejected_by) if rejected_by else "El equipo"
+    if fallback:
+        await _choose_shipping(phone, opcion=fallback, http_client=http_client)
+        updated = storage.get_order(order["id"])
+        chosen = {"nombre": updated["shipping_choice"], "precio": updated["shipping_cost"],
+                  "eta": updated.get("delivery_estimate") or "por confirmar"}
+        await _say_to_client(http_client, phone,
+                             f"Revisamos tu solicitud de {requested} y {reason} 🙏 Como me indicaste, seguimos con tu "
+                             f"opción de respaldo.\n\n{_shipping_payment_message(updated, chosen)}")
+        result = f"Listo: le avisé a {phone} y le cobré con su respaldo {fallback}."
+    else:
+        storage.set_shipping_request(order["id"], None, None)
+        options = json.loads(order.get("shipping_options_json") or "[]")
+        options_text = "\n".join(f"- {o['nombre']}: ${o['precio']} ({o['eta']})" for o in options)
+        await _say_to_client(http_client, phone,
+                             f"Revisamos tu solicitud de {requested} y {reason} 🙏 Estas son tus opciones de envío:"
+                             f"\n\n{options_text}\n\n¿Cuál prefieres?")
+        result = f"Listo: le avisé a {phone} que no se puede y le recordé sus opciones cotizadas."
+    await delivery_learning.notify_team(http_client, order["id"], "metodo_rechazado", requested,
+                                        f"ℹ️ {who} respondió que no se puede '{requested}' para {phone}. {result}",
+                                        exclude=rejected_by)
+    return result
 
 
 async def _add_delivery_notes(sender_phone: str, notas: str = None) -> str:
@@ -2700,6 +2846,85 @@ AUTHORIZE_ORDER_TOOL = {
                 },
             },
             "required": ["telefono_cliente", "aprobado"],
+        },
+    },
+}
+
+OFFER_SHIPPING_OPTION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "ofrecer_opcion_envio",
+        "description": (
+            "Agrega una opción de envío (Uber, recoger en CEDIS, otra estación de Metro, etc.) a un pedido que ya "
+            "tiene envío cotizado y se la manda al cliente para que la elija."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono_cliente": {"type": "string", "description": "Solo dígitos."},
+                "nombre": {"type": "string", "description": "Ej. 'Uber a domicilio', 'Recoger en CEDIS Chimalhuacán'."},
+                "precio": {"type": "number", "description": "Costo del envío en MXN (0 si no tiene costo)."},
+                "eta": {"type": "string", "description": "Tiempo de entrega, ej. 'hoy mismo', '1-2 días'."},
+            },
+            "required": ["telefono_cliente", "nombre", "precio"],
+        },
+    },
+}
+
+REJECT_SHIPPING_OPTION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "rechazar_opcion_envio",
+        "description": (
+            "Cuando el método de envío no cotizado que pidió un cliente (Uber, CEDIS…) NO se puede o sale muy caro. "
+            "Si el cliente dejó opción de respaldo, se le cobra con ella automáticamente; si no, se le pide elegir."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono_cliente": {"type": "string", "description": "Solo dígitos."},
+                "motivo": {"type": "string", "description": "Breve y amable, ej. 'no hay Uber disponible a esa zona'."},
+            },
+            "required": ["telefono_cliente"],
+        },
+    },
+}
+
+REGISTER_SHIPPING_PRICE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "registrar_precio_envio",
+        "description": (
+            "Registra un precio regular de envío como referencia (por cliente/distribuidor, zona o método), cuando "
+            "Armando o Belén lo indiquen (ej. 'el Uber a Pantitlán sale en $120', 'a Laura 5512345678 siempre le "
+            "cobramos $150 de Estafeta')."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "metodo": {"type": "string", "description": "domicilio, metro, uber, recoger_cedis u otro (o la paquetería)."},
+                "precio": {"type": "number"},
+                "telefono_cliente": {"type": "string", "description": "Solo dígitos, si es de un cliente/distribuidor."},
+                "zona": {"type": "string", "description": "Zona, colonia, alcaldía o estación."},
+                "distancia_km": {"type": "number"},
+                "notas": {"type": "string"},
+            },
+            "required": ["metodo", "precio"],
+        },
+    },
+}
+
+VIEW_SHIPPING_LEARNING_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "ver_aprendizaje_envios",
+        "description": "Muestra los precios de envío registrados y los hábitos de entrega de un cliente o método.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono_cliente": {"type": "string"},
+                "metodo": {"type": "string"},
+            },
         },
     },
 }
@@ -2944,6 +3169,13 @@ enrollment_flow.configure(
     log_review=lambda text: storage.log_message(sales_coach.history_key(SALES_PHONE_NUMBER), "assistant", text),
 )
 
+delivery_learning.configure(
+    send=lambda http, to, text: send_whatsapp_message(http, to, text),
+    send_client=lambda http, phone, text: _say_to_client(http, phone, text),
+    recipients=(LOGISTICS_PHONE_NUMBER, SALES_PHONE_NUMBER),
+    names={LOGISTICS_PHONE_NUMBER: "Armando", SALES_PHONE_NUMBER: "Belén"},
+)
+
 access_control.configure(is_staff=lambda phone: _normalize_phone(phone) in STAFF_PHONE_NUMBERS)
 
 package_training.configure(
@@ -3013,6 +3245,11 @@ registrar los datos reales de un paquete empacado con `registrar_datos_paquete` 
 del envío (si escribe las medidas como "30x20x15", sepáralas en largo, ancho y alto; si menciona al cliente o el \
 combo, inclúyelos; si falta algún dato, NO lo inventes: pídeselo). Para consultar lo aprendido usa \
 `ver_referencias_paquetes`. \
+Envíos (compartido con Belén): si el cliente pidió un método que no estaba cotizado (Uber, recoger en CEDIS, otra \
+estación) y Armando da su costo, usa `ofrecer_opcion_envio` (teléfono, nombre de la opción, precio, tiempo); si dice \
+que no se puede o sale muy caro, usa `rechazar_opcion_envio` (teléfono y motivo). Si te \
+dice un precio regular de envío ("el Uber a Pantitlán sale en $120"), guárdalo con `registrar_precio_envio`; para \
+consultar precios e historial de hábitos usa `ver_aprendizaje_envios`. \
 Interpreta el mensaje del humano y llama a la función que corresponda. Si es sobre una cotización y no \
 puedes identificar el teléfono del cliente, NO llames a la función: responde en texto pidiendo que lo incluya."""
 
@@ -3080,6 +3317,32 @@ async def _handle_staff_message(
         await send_whatsapp_message(http_client, sender_phone, "Hubo un error procesando tu instrucción, intenta de nuevo.")
 
 
+def _shipping_staff_tools(staff_phone: str):
+    """Herramientas de envío compartidas por Armando y Belén."""
+    async def _approve(http_client, **kw):
+        return await _approve_quote(http_client, approved_by=staff_phone, **kw)
+
+    async def _offer(http_client, **kw):
+        return await delivery_learning.offer_option(http_client, offered_by=staff_phone, **kw)
+
+    async def _price(http_client, **kw):
+        return await delivery_learning.register_price(http_client, recorded_by=staff_phone, **kw)
+
+    async def _reject(http_client, **kw):
+        return await _reject_shipping_option(http_client, rejected_by=staff_phone, **kw)
+
+    tools = [APPROVE_QUOTE_TOOL, OFFER_SHIPPING_OPTION_TOOL, REJECT_SHIPPING_OPTION_TOOL, REGISTER_SHIPPING_PRICE_TOOL,
+             VIEW_SHIPPING_LEARNING_TOOL]
+    dispatch = {
+        "rechazar_opcion_envio": _reject,
+        "aprobar_cotizacion": _approve,
+        "ofrecer_opcion_envio": _offer,
+        "registrar_precio_envio": _price,
+        "ver_aprendizaje_envios": delivery_learning.view_learning,
+    }
+    return tools, dispatch
+
+
 def _review_handler_for_belen(staff_phone: str):
     async def _handler(http_client, **kw):
         return await enrollment_flow.review(http_client, reviewer_phone=staff_phone, **kw)
@@ -3090,11 +3353,13 @@ async def _handle_belen_message(http_client: httpx.AsyncClient, sender_phone: st
     """Belén (Ventas): conversación con memoria con TEO como socio comercial (sales_coach), que
     conserva su función de siempre de confirmar inscripciones."""
     try:
+        shipping_tools, shipping_dispatch = _shipping_staff_tools(sender_phone)
         reply = await sales_coach.reply_to(
             http_client, sender_phone, user_text,
             extra_tools=[CONFIRM_ENROLLMENT_TOOL, VALIDATE_DISCOUNT_TOOL, LIST_PENDING_DISCOUNTS_TOOL,
-                         REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL],
+                         REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL, *shipping_tools],
             extra_dispatch={
+                **shipping_dispatch,
                 "confirmar_inscripcion": _confirm_enrollment,
                 "revisar_alta_socio": _review_handler_for_belen(sender_phone),
                 "fijar_comision_lider": network_commissions.set_leader_commission,
@@ -3864,9 +4129,9 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         (
             {_normalize_phone(LOGISTICS_PHONE_NUMBER)},
             STAFF_ARMANDO_PROMPT,
-            [APPROVE_QUOTE_TOOL, INVENTORY_TOOL, PACKAGE_DATA_TOOL, PACKAGE_REFERENCES_TOOL],
+            [*_shipping_staff_tools(sender_phone)[0], INVENTORY_TOOL, PACKAGE_DATA_TOOL, PACKAGE_REFERENCES_TOOL],
             {
-                "aprobar_cotizacion": _approve_quote,
+                **_shipping_staff_tools(sender_phone)[1],
                 "actualizar_inventario": _inventory_handler_for(sender_phone),
                 "registrar_datos_paquete": _package_handler_for(sender_phone),
                 "ver_referencias_paquetes": package_training.view_references,
@@ -4124,7 +4389,9 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
     if name == "iniciar_cotizacion":
         return await _start_quote(sender_phone, http_client=http_client, **args)
     if name == "elegir_envio":
-        return await _choose_shipping(sender_phone, **args)
+        return await _choose_shipping(sender_phone, http_client=http_client, **args)
+    if name == "registrar_preferencia_entrega":
+        return await delivery_learning.register_preference(sender_phone, **args)
     if name == "agregar_referencia_envio":
         return await _add_delivery_notes(sender_phone, **args)
     if name == "iniciar_inscripcion":
@@ -4682,6 +4949,9 @@ def _customer_stage_note(sender_phone: str):
                      f"Si pregunta, dile con calidez que el equipo lo atiende {team_hours.resume_text(ticket['area'])} "
                      f"y que no necesita volver a mandar nada.")
     notes.extend(n for n in enrollment_flow.stage_notes(sender_phone) if n)
+    delivery_note = delivery_learning.stage_note(sender_phone, order)
+    if delivery_note:
+        notes.append(delivery_note)
     access_note = access_control.stage_note(sender_phone)
     if access_note and not team_hours.is_staff(sender_phone):
         notes.append(access_note)

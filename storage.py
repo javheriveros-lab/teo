@@ -341,6 +341,7 @@ def init_db() -> None:
         _init_hours_tables(conn)
         _init_package_tables(conn)
         _init_access_columns(conn)
+        _init_delivery_tables(conn)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS campaign_content (
@@ -2636,3 +2637,172 @@ def has_paid_order(phone: str) -> bool:
             "AND (status = 'autorizado' OR products_paid_at IS NOT NULL) LIMIT 1",
             (_digits10(phone),),
         ).fetchone())
+
+
+# ---------------------------------------------------------------------------
+# Envíos: avisos al equipo, precios regulares de envío y hábitos de entrega
+# ---------------------------------------------------------------------------
+
+def _init_delivery_tables(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS staff_notices (
+            order_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            notice_key TEXT NOT NULL,
+            recipient TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (order_id, kind, notice_key, recipient)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shipping_price_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER,
+            phone TEXT,
+            empresario_id TEXT,
+            method TEXT NOT NULL,
+            option_name TEXT,
+            zone TEXT,
+            distance_km REAL,
+            weight_kg REAL,
+            price REAL NOT NULL,
+            source TEXT NOT NULL,
+            notes TEXT,
+            recorded_by TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ship_hist_phone ON shipping_price_history (phone)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS delivery_habits (
+            phone_last10 TEXT NOT NULL,
+            method TEXT NOT NULL,
+            detail TEXT,
+            preferred_time TEXT,
+            times_used INTEGER NOT NULL DEFAULT 0,
+            confirmed INTEGER NOT NULL DEFAULT 0,
+            last_used_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (phone_last10, method)
+        )
+        """
+    )
+    _ensure_column(conn, "orders", "delivery_method", "delivery_method TEXT")
+    _ensure_column(conn, "orders", "shipping_request", "shipping_request TEXT")
+    _ensure_column(conn, "orders", "shipping_fallback", "shipping_fallback TEXT")
+
+
+def claim_staff_notice(order_id: int, kind: str, notice_key: str, recipient: str) -> bool:
+    """True solo la primera vez que se avisa (pedido, tipo, clave, destinatario): evita duplicados."""
+    with _connection() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO staff_notices (order_id, kind, notice_key, recipient) VALUES (?,?,?,?)",
+            (order_id, kind, str(notice_key), recipient),
+        )
+        return cur.rowcount == 1
+
+
+def set_delivery_method(order_id: int, method: str) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET delivery_method = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                     (method, order_id))
+
+
+def set_shipping_request(order_id: int, request: str = None, fallback: str = None) -> None:
+    """Método no cotizado que el cliente pidió (esperando al equipo) y su opción cotizada de respaldo."""
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET shipping_request = ?, shipping_fallback = ?, updated_at = CURRENT_TIMESTAMP "
+                     "WHERE id = ?", (request, fallback, order_id))
+
+
+def set_shipping_options(order_id: int, options_json: str) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET shipping_options_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                     (options_json, order_id))
+
+
+def record_shipping_price(*, method: str, price: float, source: str, order_id: int = None, phone: str = None,
+                          empresario_id: str = None, option_name: str = None, zone: str = None,
+                          distance_km: float = None, weight_kg: float = None, notes: str = None,
+                          recorded_by: str = None) -> int:
+    with _connection() as conn:
+        if order_id is not None and source == "elegido":
+            # Un registro "elegido" por pedido (reemplaza el anterior y la opción "ofrecido" que se eligió).
+            conn.execute("DELETE FROM shipping_price_history WHERE order_id = ? AND (source = 'elegido' OR "
+                         "(source = 'ofrecido' AND option_name = ?))", (order_id, option_name))
+        return conn.execute(
+            "INSERT INTO shipping_price_history (order_id, phone, empresario_id, method, option_name, zone, "
+            "distance_km, weight_kg, price, source, notes, recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (order_id, _digits10(phone) if phone else None, empresario_id, method, option_name, zone, distance_km,
+             weight_kg, price, source, notes, recorded_by),
+        ).lastrowid
+
+
+def shipping_price_stats(*, phone: str = None, empresario_id: str = None, method: str = None,
+                         zone: str = None, distance_km: float = None, distance_tolerance_km: float = 5.0) -> dict:
+    """Promedio/rango de precios de envío históricos con los filtros dados, o None si no hay datos."""
+    where, params = [], []
+    if phone:
+        where.append("phone = ?")
+        params.append(_digits10(phone))
+    if empresario_id:
+        where.append("empresario_id = ?")
+        params.append(empresario_id)
+    if method:
+        where.append("method = ?")
+        params.append(method)
+    if zone:
+        where.append("zone = ?")
+        params.append(zone)
+    if distance_km is not None:
+        where.append("distance_km BETWEEN ? AND ?")
+        params.extend([distance_km - distance_tolerance_km, distance_km + distance_tolerance_km])
+    sql = ("SELECT COUNT(*) AS n, AVG(price) AS avg, MIN(price) AS min, MAX(price) AS max, MAX(created_at) AS last "
+           "FROM shipping_price_history")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    with _connection() as conn:
+        row = conn.execute(sql, params).fetchone()
+        return dict(row) if row and row["n"] else None
+
+
+def list_shipping_prices(phone: str = None, method: str = None, limit: int = 10) -> list:
+    where, params = [], []
+    if phone:
+        where.append("phone = ?")
+        params.append(_digits10(phone))
+    if method:
+        where.append("method = ?")
+        params.append(method)
+    sql = "SELECT * FROM shipping_price_history" + (" WHERE " + " AND ".join(where) if where else "")
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(sql + " ORDER BY id DESC LIMIT ?", (*params, limit))]
+
+
+def record_delivery_habit(phone: str, method: str, detail: str = None, preferred_time: str = None,
+                          confirmed: bool = False, count_use: bool = True) -> dict:
+    last10 = _digits10(phone)
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO delivery_habits (phone_last10, method, detail, preferred_time, times_used, confirmed) "
+            "VALUES (?,?,?,?,?,?) ON CONFLICT(phone_last10, method) DO UPDATE SET "
+            "detail = COALESCE(excluded.detail, delivery_habits.detail), "
+            "preferred_time = COALESCE(excluded.preferred_time, delivery_habits.preferred_time), "
+            "times_used = delivery_habits.times_used + excluded.times_used, "
+            "confirmed = MAX(delivery_habits.confirmed, excluded.confirmed), last_used_at = CURRENT_TIMESTAMP",
+            (last10, method, detail or None, preferred_time or None, 1 if count_use else 0, 1 if confirmed else 0),
+        )
+        row = conn.execute("SELECT * FROM delivery_habits WHERE phone_last10 = ? AND method = ?",
+                           (last10, method)).fetchone()
+        return dict(row)
+
+
+def get_delivery_habits(phone: str) -> list:
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM delivery_habits WHERE phone_last10 = ? ORDER BY times_used DESC, confirmed DESC, "
+            "last_used_at DESC", (_digits10(phone),))]

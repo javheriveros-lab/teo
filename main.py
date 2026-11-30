@@ -18,6 +18,7 @@ import access_control
 import conversation_review
 import belen_relay
 import staff_guide
+import team_testing
 import delivery_learning
 import foreign_shipping
 import distributor_validation
@@ -89,9 +90,10 @@ LOGISTICS_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("ARMANDO_PHONE", "")) 
 # Ara es la única que recibe y valida los reportes de comisiones y manda los comprobantes de pago a líderes;
 # también recibe las remisiones que Belén le pasa a TEO.
 ARA_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("ARACELI_PHONE", "")) or "525576649653"  # Araceli Benítez — Control; comisiones de red
+BENJAMIN_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("BENJAMIN_PHONE", "")) or "525543020066"  # Benjamín — Control
 CONTROL_PHONE_NUMBERS = {                # Araceli Benítez y Benjamín — Contraloría, Finanzas y Cartera
     ARA_PHONE_NUMBER,
-    "525543020066",
+    BENJAMIN_PHONE_NUMBER,
 }
 SALES_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("BELEN_PHONE", "")) or "525535867303"      # Belén Figueroa — Ventas e inscripciones
 CEDIS_PHONE_NUMBER = "525545862291"      # Yeni — CEDIS Chimalhuacán, inscripciones
@@ -3524,7 +3526,7 @@ network_commissions.configure(
 )
 
 STAFF_NAMES = {
-    ARA_PHONE_NUMBER: "Ara", "525543020066": "Benjamín", LOGISTICS_PHONE_NUMBER: "Armando",
+    ARA_PHONE_NUMBER: "Ara", BENJAMIN_PHONE_NUMBER: "Benjamín", LOGISTICS_PHONE_NUMBER: "Armando",
     SALES_PHONE_NUMBER: "Belén", CEDIS_PHONE_NUMBER: "Yeni", CEO_PHONE_NUMBER: "Alma",
     MARKETING_PHONE_NUMBER: "Jacob", TRAINING_PHONE_NUMBER: "Rubén",
 }
@@ -3552,16 +3554,21 @@ async def _send_staff_image(http_client, to: str, media_id: str, caption: str = 
     return await _raw_send_image(http_client, to, media_id, caption)
 
 
-staff_guide.configure({
+STAFF_MEMBERS = {
     ARA_PHONE_NUMBER: ("Ara", "control_comisiones"),
-    **{n: ("Benjamín", "control") for n in CONTROL_PHONE_NUMBERS if n != ARA_PHONE_NUMBER},
+    BENJAMIN_PHONE_NUMBER: ("Benjamín", "control"),
     LOGISTICS_PHONE_NUMBER: ("Armando", "logistica"),
     SALES_PHONE_NUMBER: ("Belén", "ventas"),
     CEDIS_PHONE_NUMBER: ("Yeni", "cedis"),
     MARKETING_PHONE_NUMBER: ("Jacob", "marketing"),
     CEO_PHONE_NUMBER: ("Alma", "direccion"),
     TRAINING_PHONE_NUMBER: ("Rubén", "capacitacion"),
-})
+}
+staff_guide.configure(STAFF_MEMBERS)
+team_testing.configure(
+    STAFF_MEMBERS, jahve_phone=os.environ.get("JAHVE_PHONE"),
+    send_document=lambda http, to, data, filename, caption: _upload_and_send_document(http, to, data, filename, caption),
+)
 
 team_hours.configure(
     areas={
@@ -4399,12 +4406,24 @@ async def receive_message(request: Request, background_tasks: BackgroundTasks):
     return {"status": "received"}
 
 
+_STEP_REMINDER: contextvars.ContextVar = contextvars.ContextVar("teo_step_reminder", default=None)
+
+
 async def process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> None:
     # La marca de "respuesta a staff" vive solo mientras se procesa este evento.
     token = _REPLY_TO.set(None)
+    reminder_token = _STEP_REMINDER.set(None)
     try:
         await _process_webhook_event(body, http_client)
+        # Pruebas paso a paso: después de atender una pregunta o prueba real, recuerda en qué paso va.
+        reminder = _STEP_REMINDER.get()
+        if reminder:
+            try:
+                await send_whatsapp_message(http_client, reminder[0], reminder[1])
+            except Exception:
+                logger.exception("No se pudo enviar el recordatorio de paso a %s.", reminder[0])
     finally:
+        _STEP_REMINDER.reset(reminder_token)
         _REPLY_TO.reset(token)
 
 
@@ -4451,11 +4470,21 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         try:
             # Primera vez (o nunca se le explicaron): guía de sus funciones. Si solo saludó, ahí queda; si
             # traía una orden, se sigue procesando enseguida.
-            if staff_body and await staff_guide.maybe_explain(http_client, sender_phone, staff_body,
-                                                              send_whatsapp_message):
+            handled = bool(staff_body) and await staff_guide.maybe_explain(http_client, sender_phone, staff_body,
+                                                                           send_whatsapp_message)
+            # Cuando ya habló todo el equipo: guía de pruebas por rol (una vez por integrante).
+            await team_testing.after_staff_contact(http_client, sender_phone, send_whatsapp_message)
+            if handled:
                 return
+            # "anota para Jahvé: …", "mis sugerencias", "pruebas terminadas", "estado de pruebas".
+            if staff_body and await team_testing.handle_command(http_client, sender_phone, staff_body,
+                                                                send_whatsapp_message):
+                return
+            step_reminder = team_testing.pending_reminder(sender_phone, staff_body) if staff_body else None
+            if step_reminder:
+                _STEP_REMINDER.set((sender_phone, step_reminder))
         except Exception:
-            logger.exception("No se pudo enviar la guía de funciones a %s.", sender_phone)
+            logger.exception("No se pudo enviar la guía de funciones/pruebas a %s.", sender_phone)
 
     if is_staff_number and message.get("type") == "text":
         toggle_text = message.get("text", {}).get("body", "").strip().lower()
@@ -4619,6 +4648,10 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
                     if staff_text:
                         await _handle_staff_message(http_client, sender_phone, staff_text, system_prompt, tools, dispatch)
                 return
+
+    if not is_staff_number and message.get("type") == "text" and await team_testing.handle_command(
+            http_client, sender_phone, message.get("text", {}).get("body", "").strip(), send_whatsapp_message):
+        return                                       # Jahvé (JAHVE_PHONE) consulta las sugerencias del equipo
 
     if message.get("type") != "text":
         storage.log_message(sender_phone, "user", _describe_inbound(message))   # imágenes, ubicación, audio…

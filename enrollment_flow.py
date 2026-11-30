@@ -111,14 +111,30 @@ def offer_summary() -> str:
             + f" y {o['discount_pct']}% de descuento de por vida en todo el catálogo I'AM")
 
 
-def payment_instructions(sponsored: bool) -> str:
+def payment_messages(sponsored: bool) -> list:
+    """La inscripción en mensajes cortos y en orden: 1) beneficios, 2) precio, 3) datos de pago, 4) captura.
+    (Un solo bloque con todo era pesado de leer.)"""
     o = _offer()
-    who = "de tu invitado" if sponsored else ""
-    return (
-        f"Para iniciar la inscripción {who} el pago es de *{_money(o['fee'])} MXN*, que incluye {benefits_line()}."
-        f"\n\nEstos son los datos para tu depósito o transferencia:\n\n{_cfg['bank_text']}\n\n"
-        f"En cuanto lo hagas, mándame por aquí la captura de tu comprobante."
-    ).replace("inscripción  el", "inscripción el")
+    gift_value = f" (valor de {_money(o['gift_value'])})" if o["gift_value"] else ""
+    who = " de tu invitado" if sponsored else ""
+    return [
+        f"🎁 *Beneficios de ser socio I'AM*{who and ' (para tu invitado)'}:\n"
+        f"• *{o['gift']} gratis* de bienvenida{gift_value}\n"
+        f"• *{o['discount_pct']}% de descuento de por vida* en todo el catálogo I'AM",
+        f"💲 *Precio:* la inscripción{who} es una cuota única de *{_money(o['fee'])} MXN* y ya incluye esos beneficios.",
+        f"🏦 *Datos para tu depósito o transferencia:*\n\n{_cfg['bank_text']}",
+        "📸 En cuanto hagas el pago, mándame por aquí la *captura de pantalla* de tu comprobante y seguimos con el alta.",
+    ]
+
+
+def payment_instructions(sponsored: bool) -> str:
+    """Las mismas 4 partes en un solo texto (para quien necesite el contenido completo)."""
+    return "\n\n".join(payment_messages(sponsored))
+
+
+async def _say_sequence(http, phone: str, messages: list) -> None:
+    for text in messages:
+        await _say(http, phone, text)
 
 
 def ping_text(prospect_name: str, sponsor_name: str) -> str:
@@ -325,9 +341,10 @@ async def start_sponsored(http, sender_phone: str, id_empresario: str = None, no
                                             _money(_offer()["fee"]))
     logger.info("Alta patrocinada %s iniciada por %s (ID %s).", enrollment_id, sender_phone, sponsor_id)
     # El texto de pago lo manda el sistema tal cual (el modelo omitía líneas de los datos bancarios).
-    await _say(http, sender_phone, payment_instructions(sponsored=True))
-    result = ("OK: inscripción iniciada y YA le envié A ESTE CLIENTE (quien patrocina y paga) el texto con la cuota, "
-              "los beneficios y los datos bancarios. NO repitas cifras ni datos bancarios. ")
+    await _say_sequence(http, sender_phone, payment_messages(sponsored=True))
+    result = ("OK: inscripción iniciada y YA le envié A ESTE CLIENTE (quien patrocina y paga), en mensajes cortos y en "
+              "orden, los beneficios, el precio, los datos bancarios y la petición de la captura. NO repitas cifras ni "
+              "datos bancarios. ")
     if nombre_invitado and telefono_invitado:
         return result + "Sobre su invitado: " + await register_prospect(
             http, sender_phone, nombre_completo=nombre_invitado, telefono_whatsapp=telefono_invitado)
@@ -394,10 +411,10 @@ async def start_direct(http, sender_phone: str, nombre_completo: str = None, tie
     storage.set_enrollment_stage(enrollment_id, "pago_pendiente", address=address, **sponsor_fields)
     storage.create_enrollment_payment_order(sender_phone, enrollment_id, _product_label(), _money(_offer()["fee"]))
     logger.info("Alta directa %s iniciada por %s.", enrollment_id, sender_phone)
-    await _say(http, sender_phone, payment_instructions(sponsored=False))
+    await _say_sequence(http, sender_phone, payment_messages(sponsored=False))
     missing = [x for x, ok in (("su nombre completo", name), (ADDRESS_REQUEST, address)) if not ok]
-    return ("OK: inscripción iniciada y YA le envié el texto con la cuota, los beneficios y los datos bancarios. NO "
-            "repitas cifras ni datos bancarios; solo acompáñalo con calidez y recuérdale mandar la captura de su "
+    return ("OK: inscripción iniciada y YA le envié, en mensajes cortos y en orden, los beneficios, el precio, los "
+            "datos bancarios y la petición de la captura. NO repitas cifras ni datos bancarios; solo acompáñalo con calidez y recuérdale mandar la captura de su "
             "comprobante." + (f" Pídele también {' y '.join(missing)} y regístralo con `registrar_datos_aspirante`."
                               if missing else ""))
 

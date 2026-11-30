@@ -2998,6 +2998,32 @@ def _init_staff_onboarding(conn) -> None:
         )
         """
     )
+    # Ciclo de pruebas del equipo y sugerencias para Jahvé
+    _ensure_column(conn, "staff_onboarding", "equipo_pruebas_guia_enviada",
+                   "equipo_pruebas_guia_enviada INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "staff_onboarding", "fecha_guia_pruebas", "fecha_guia_pruebas TEXT")
+    _ensure_column(conn, "staff_onboarding", "equipo_pruebas_completadas",
+                   "equipo_pruebas_completadas INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "staff_onboarding", "fecha_pruebas_completadas", "fecha_pruebas_completadas TEXT")
+    # Guía de pruebas secuencial: un paso a la vez
+    _ensure_column(conn, "staff_onboarding", "equipo_pruebas_activo", "equipo_pruebas_activo INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "staff_onboarding", "paso_prueba_actual", "paso_prueba_actual INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "staff_onboarding", "esperando_confirmacion_paso",
+                   "esperando_confirmacion_paso INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sugerencias_para_jahve (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            miembro TEXT NOT NULL,
+            telefono TEXT NOT NULL,
+            texto TEXT NOT NULL,
+            creado_en TEXT DEFAULT CURRENT_TIMESTAMP,
+            estado TEXT NOT NULL DEFAULT 'pendiente_revision_jahve',
+            revisado_en TEXT
+        )
+        """
+    )
+    _ensure_column(conn, "sugerencias_para_jahve", "paso_prueba", "paso_prueba INTEGER")
 
 
 def staff_functions_explained(phone: str) -> bool:
@@ -3011,7 +3037,9 @@ def get_staff_onboarding(phone: str) -> dict:
     with _connection() as conn:
         row = conn.execute("SELECT * FROM staff_onboarding WHERE phone_last10 = ?", (_digits10(phone),)).fetchone()
         return dict(row) if row else {"phone_last10": _digits10(phone), "funciones_explicadas": 0,
-                                      "fecha_funciones_explicadas": None}
+                                      "fecha_funciones_explicadas": None, "equipo_pruebas_guia_enviada": 0,
+                                      "equipo_pruebas_completadas": 0, "equipo_pruebas_activo": 0,
+                                      "paso_prueba_actual": 0, "esperando_confirmacion_paso": 0}
 
 
 def mark_staff_functions_explained(phone: str) -> None:
@@ -3154,3 +3182,78 @@ def get_points_request(request_id: int):
     with _connection() as conn:
         row = conn.execute("SELECT * FROM points_requests WHERE id = ?", (request_id,)).fetchone()
         return dict(row) if row else None
+
+
+def mark_team_test_guide_sent(phone: str) -> None:
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO staff_onboarding (phone_last10, equipo_pruebas_guia_enviada, fecha_guia_pruebas) "
+            "VALUES (?, 1, CURRENT_TIMESTAMP) ON CONFLICT(phone_last10) DO UPDATE SET equipo_pruebas_guia_enviada = 1, "
+            "fecha_guia_pruebas = CURRENT_TIMESTAMP", (_digits10(phone),))
+
+
+def mark_team_tests_completed(phone: str) -> None:
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO staff_onboarding (phone_last10, equipo_pruebas_completadas, fecha_pruebas_completadas) "
+            "VALUES (?, 1, CURRENT_TIMESTAMP) ON CONFLICT(phone_last10) DO UPDATE SET equipo_pruebas_completadas = 1, "
+            "fecha_pruebas_completadas = CURRENT_TIMESTAMP", (_digits10(phone),))
+
+
+def add_jahve_suggestion(member: str, phone: str, text: str, step: int = None) -> int:
+    with _connection() as conn:
+        return conn.execute("INSERT INTO sugerencias_para_jahve (miembro, telefono, texto, paso_prueba) "
+                            "VALUES (?, ?, ?, ?)", (member, re.sub(r"\D", "", phone or ""), text, step)).lastrowid
+
+
+def _upsert_onboarding(phone: str, assignments: str, params: tuple = ()) -> None:
+    with _connection() as conn:
+        conn.execute("INSERT OR IGNORE INTO staff_onboarding (phone_last10) VALUES (?)", (_digits10(phone),))
+        conn.execute(f"UPDATE staff_onboarding SET {assignments} WHERE phone_last10 = ?", (*params, _digits10(phone)))
+
+
+def start_team_tests(phone: str) -> None:
+    """Activa la guía secuencial: Paso 1 enviado y esperando confirmación."""
+    _upsert_onboarding(phone, "equipo_pruebas_activo = 1, paso_prueba_actual = 1, esperando_confirmacion_paso = 1, "
+                              "equipo_pruebas_guia_enviada = 1, fecha_guia_pruebas = CURRENT_TIMESTAMP")
+
+
+def set_team_test_step(phone: str, step: int) -> None:
+    _upsert_onboarding(phone, "paso_prueba_actual = ?, esperando_confirmacion_paso = 1", (step,))
+
+
+def complete_team_tests(phone: str) -> None:
+    _upsert_onboarding(phone, "equipo_pruebas_completadas = 1, esperando_confirmacion_paso = 0, "
+                              "fecha_pruebas_completadas = CURRENT_TIMESTAMP")
+
+
+def list_jahve_suggestions(phone: str = None, status: str = None, limit: int = 50) -> list:
+    where, params = [], []
+    if phone:
+        where.append("substr(telefono, -10) = ?")
+        params.append(_digits10(phone))
+    if status:
+        where.append("estado = ?")
+        params.append(status)
+    sql = "SELECT * FROM sugerencias_para_jahve" + (" WHERE " + " AND ".join(where) if where else "")
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(sql + " ORDER BY id LIMIT ?", (*params, limit))]
+
+
+def mark_jahve_suggestion_reviewed(suggestion_id: int) -> bool:
+    with _connection() as conn:
+        return conn.execute("UPDATE sugerencias_para_jahve SET estado = 'revisada_con_jahve', "
+                            "revisado_en = CURRENT_TIMESTAMP WHERE id = ?", (suggestion_id,)).rowcount == 1
+
+
+def reset_team_tests(phone: str = None) -> int:
+    """Reinicia la guía de pruebas desde cero (paso 0) de un integrante o, sin teléfono, de todo el equipo.
+    No toca la guía de funciones ni las sugerencias ya anotadas."""
+    reset = ("equipo_pruebas_activo = 0, paso_prueba_actual = 0, esperando_confirmacion_paso = 0, "
+             "equipo_pruebas_completadas = 0, equipo_pruebas_guia_enviada = 0, fecha_guia_pruebas = NULL, "
+             "fecha_pruebas_completadas = NULL")
+    with _connection() as conn:
+        if phone:
+            return conn.execute(f"UPDATE staff_onboarding SET {reset} WHERE phone_last10 = ?",
+                                (_digits10(phone),)).rowcount
+        return conn.execute(f"UPDATE staff_onboarding SET {reset}").rowcount

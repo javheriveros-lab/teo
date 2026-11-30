@@ -15,6 +15,9 @@ from fastapi.responses import PlainTextResponse
 from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
 import access_control
+import conversation_review
+import belen_relay
+import staff_guide
 import delivery_learning
 import distributor_validation
 import enrollment_flow
@@ -82,16 +85,17 @@ BANK_DETAILS_TEXT = (
 # "cotización" era el de Ventas (Belén); ambos roles operativos pasan ahora a Armando.
 CEO_PHONE_NUMBER = "525546387837"        # Alma Benítez — CEO (reporte ejecutivo, Fase 2 — sin uso activo aún)
 LOGISTICS_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("ARMANDO_PHONE", "")) or "525540336638"  # Armando — Logística, verificación de cotizaciones y puntos de entrega
+# Ara es la única que recibe y valida los reportes de comisiones y manda los comprobantes de pago a líderes;
+# también recibe las remisiones que Belén le pasa a TEO.
+ARA_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("ARACELI_PHONE", "")) or "525576649653"  # Araceli Benítez — Control; comisiones de red
 CONTROL_PHONE_NUMBERS = {                # Araceli Benítez y Benjamín — Contraloría, Finanzas y Cartera
-    "525576649653",
+    ARA_PHONE_NUMBER,
     "525543020066",
 }
-# Ara es la única que recibe y valida los reportes de comisiones y manda los comprobantes de pago a líderes.
-ARA_PHONE_NUMBER = "525576649653"        # Araceli Benítez — Control; comisiones de red
 SALES_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("BELEN_PHONE", "")) or "525535867303"      # Belén Figueroa — Ventas e inscripciones
 CEDIS_PHONE_NUMBER = "525545862291"      # Yeni — CEDIS Chimalhuacán, inscripciones
 TRAINING_PHONE_NUMBER = "525616025073"   # Rubén — Capacitación (Fase 2 — sin uso activo aún)
-MARKETING_PHONE_NUMBER = "528148235356"  # Jacob Riveros — Marketing (Fase 2 — sin uso activo aún)
+MARKETING_PHONE_NUMBER = re.sub(r"\D", "", os.environ.get("JACOB_PHONE", "")) or "528148235356"  # Jacob Riveros — Marketing (Fase 2 — sin uso activo aún)
 
 
 def _normalize_phone(phone: str) -> str:
@@ -1305,7 +1309,7 @@ CHOOSE_SHIPPING_TOOL = {
             "Terrestre, Estafeta Express, FedEx Terrestre, FedEx Express, Punto de Encuentro Metro CDMX "
             "si aparece disponible, u otra opción que el equipo le haya ofrecido). Devuelve los datos bancarios con "
             "el monto a pagar. Si pide un método que no está en sus opciones (Uber, recoger en CEDIS, otra estación), "
-            "llámala igual con lo que pidió: el sistema avisa a Armando y a Belén para confirmarlo."
+            "llámala igual con lo que pidió: el sistema avisa a Armando (Logística) para confirmarlo."
         ),
         "parameters": {
             "type": "object",
@@ -1929,9 +1933,9 @@ async def _send_whatsapp_image_by_id(http_client: httpx.AsyncClient, to: str, me
     await _raw_send_image(http_client, to, media_id, caption)
 
 
-async def _raw_send_image(http_client: httpx.AsyncClient, to: str, media_id: str, caption: str = None) -> None:
+async def _raw_send_image(http_client: httpx.AsyncClient, to: str, media_id: str, caption: str = None) -> bool:
     if not to or not media_id:
-        return
+        return False
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
     image_payload = {"id": media_id}
     if caption:
@@ -1941,8 +1945,11 @@ async def _raw_send_image(http_client: httpx.AsyncClient, to: str, media_id: str
         response = await http_client.post(WHATSAPP_API_URL, headers=headers, json=payload)
         if response.status_code >= 400:
             logger.error("Error al reenviar imagen a %s (%s): %s", to, response.status_code, response.text)
+            return False
+        return True
     except httpx.HTTPError:
         logger.exception("Fallo de red al reenviar imagen a %s.", to)
+        return False
 
 
 def _discount_line_for_control(order: dict) -> str:
@@ -2322,7 +2329,7 @@ async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict
         f"Opciones calculadas:\n{options_text}\n\n"
         f"Para aprobar, responde con el teléfono del cliente (ej. \"aprobado {order['phone']}\"). Si "
         f"quieres ajustar el precio final, inclúyelo (ej. \"aprobado {order['phone']}, precio final $350\"). "
-        f"Este aviso les llega a Armando y a Belén: vale la primera respuesta."
+        f""
     )
     await delivery_learning.notify_team(http_client, order["id"], "cotizacion", delivery_learning.location_key(order),
                                         summary)
@@ -2508,7 +2515,7 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
             )
             return (
                 f"OK: el cliente pidió '{opcion}', que no está entre sus opciones cotizadas ({nombres}). Ya avisé a "
-                f"Armando y a Belén para que confirmen si es posible y su costo; dile que en breve le confirmamos por "
+                f"Armando (Logística) para que confirme si es posible y su costo; dile que en breve le confirmamos por "
                 f"aquí. Mientras, puede elegir una de las opciones cotizadas si lo prefiere. NO des datos bancarios ni "
                 f"total todavía y NO inventes precios." + fallback_note
             )
@@ -2850,6 +2857,80 @@ AUTHORIZE_ORDER_TOOL = {
     },
 }
 
+ANSWER_POINTS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "responder_puntos_distribuidor",
+        "description": (
+            "Cuando Belén responde una consulta de puntos de un distribuidor (TEO se la pasó antes), reenvía su respuesta "
+            "al distribuidor tal cual y cierra la espera. Si solo hay una consulta pendiente, el teléfono es opcional."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono": {"type": "string", "description": "Teléfono o nombre del distribuidor, si lo menciona."},
+                "respuesta": {"type": "string", "description": "Lo que Belén indicó para el distribuidor, EXACTO, sin cambiarlo."},
+            },
+            "required": ["respuesta"],
+        },
+    },
+}
+
+LIST_CONVERSATIONS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "ver_conversaciones_recientes",
+        "description": "Lista las conversaciones más recientes de los contactos con TEO (resumen para ubicar cuál abrir).",
+        "parameters": {"type": "object", "properties": {"limite": {"type": "integer", "description": "1 a 20, por defecto 10."}}},
+    },
+}
+
+VIEW_CONVERSATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "ver_conversacion",
+        "description": "Muestra el historial reciente de la conversación de un contacto con TEO (por teléfono o nombre).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono": {"type": "string", "description": "Solo dígitos."},
+                "nombre": {"type": "string", "description": "Nombre del contacto, si no da teléfono."},
+                "limite": {"type": "integer", "description": "Cuántos mensajes mostrar (por defecto 15, máximo 40)."},
+            },
+        },
+    },
+}
+
+EDIT_MESSAGE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "editar_mensaje",
+        "description": (
+            "Corrige un mensaje que TEO ya le mandó a un contacto: se le envía la versión corregida y queda registrada "
+            "la edición. Por defecto corrige el último mensaje de TEO a ese contacto; si dan el número # del mensaje "
+            "(de ver_conversacion), corrige ese."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono": {"type": "string", "description": "Teléfono del contacto, solo dígitos."},
+                "nuevo_texto": {"type": "string", "description": "Texto corregido EXACTO, tal como lo escribió, sin resumir ni cambiar."},
+                "mensaje_id": {"type": "integer", "description": "Número # del mensaje de TEO a corregir (opcional)."},
+            },
+            "required": ["nuevo_texto"],
+        },
+    },
+}
+
+VIEW_EDITS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "ver_ediciones",
+        "description": "Muestra el historial de mensajes editados por el equipo (quién, antes y después).",
+        "parameters": {"type": "object", "properties": {"telefono": {"type": "string"}}},
+    },
+}
+
 OFFER_SHIPPING_OPTION_TOOL = {
     "type": "function",
     "function": {
@@ -3169,11 +3250,120 @@ enrollment_flow.configure(
     log_review=lambda text: storage.log_message(sales_coach.history_key(SALES_PHONE_NUMBER), "assistant", text),
 )
 
+def _describe_outbound(payload: dict):
+    """Texto legible de un mensaje saliente para el historial, o None si no aplica."""
+    kind = payload.get("type")
+    if kind == "text":
+        body = (payload.get("text") or {}).get("body") or ""
+        return None if body.startswith("✏️ *Corrección de mi mensaje anterior") else body   # las registra la edición
+    if kind == "image":
+        image = payload.get("image") or {}
+        ref = image.get("link") or image.get("id")
+        return ("[🖼️ imagen enviada" + (f" · pie: «{image['caption']}»" if image.get("caption") else "")
+                + (f" · ref: {ref}" if ref else "") + "]")
+    if kind == "document":
+        doc = payload.get("document") or {}
+        return (f"[📄 documento enviado: {doc.get('filename') or 'archivo'}"
+                + (f" · pie: «{doc['caption']}»" if doc.get("caption") else "") + "]")
+    if kind == "template":
+        template = payload.get("template") or {}
+        params = [p.get("text") for comp in template.get("components") or [] for p in comp.get("parameters") or []
+                  if p.get("text")]
+        return f"[📨 plantilla {template.get('name')}" + (f": {' | '.join(map(str, params))}" if params else "") + "]"
+    if kind in ("video", "audio", "sticker", "location", "interactive"):
+        return f"[{kind} enviado]"
+    return None
+
+
+def _log_outbound(payload) -> None:
+    """Registra en el historial cada mensaje que Meta aceptó para un contacto (no para el equipo)."""
+    try:
+        if not isinstance(payload, dict) or payload.get("messaging_product") != "whatsapp" or not payload.get("to"):
+            return
+        to = re.sub(r"\D", "", str(payload["to"]))
+        if _normalize_phone(to) in STAFF_PHONE_NUMBERS:
+            return
+        text = _describe_outbound(payload)
+        if text:
+            storage.log_message(to, "assistant", text)
+    except Exception:
+        logger.exception("No se pudo registrar un mensaje saliente en el historial.")
+
+
+class OutboundLoggingClient:
+    """Envuelve el cliente HTTP: todo mensaje que se manda a la API de WhatsApp (texto, imagen, plantilla,
+    documento; de main o de cualquier módulo) queda en el historial que ven Belén y Jacob."""
+
+    def __init__(self, client):
+        self._client = client
+
+    async def post(self, url, *args, **kwargs):
+        response = await self._client.post(url, *args, **kwargs)
+        payload = kwargs.get("json")
+        if payload is not None and str(url).rstrip("/").endswith("/messages") \
+                and getattr(response, "status_code", 500) < 400:
+            _log_outbound(payload)
+        return response
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def _describe_inbound(message: dict) -> str:
+    """Etiqueta legible de un mensaje entrante que no es texto (imagen, ubicación, audio…)."""
+    kind = message.get("type") or "desconocido"
+    data = message.get(kind) or {}
+    labels = {"image": "imagen recibida", "video": "video recibido", "audio": "audio recibido",
+              "document": "documento recibido", "sticker": "sticker recibido", "location": "ubicación recibida",
+              "contacts": "contacto recibido", "interactive": "respuesta recibida", "button": "botón recibido",
+              "reaction": "reacción recibida"}
+    parts = [f"{storage.MEDIA_MARK}{labels.get(kind, kind + ' recibido')}"]
+    if kind == "location":
+        place = " ".join(x for x in (data.get("name"), data.get("address")) if x)
+        if place:
+            parts.append(place)
+        if data.get("latitude") is not None:
+            parts.append(f"https://www.google.com/maps?q={data.get('latitude')},{data.get('longitude')}")
+    elif kind == "reaction":
+        parts.append(data.get("emoji") or "")
+    elif kind == "button":
+        parts.append(data.get("text") or "")
+    elif kind == "interactive":
+        reply = data.get("button_reply") or data.get("list_reply") or {}
+        parts.append(reply.get("title") or "")
+    else:
+        if data.get("caption"):
+            parts.append(f"pie: «{data['caption']}»")
+        if data.get("filename"):
+            parts.append(f"archivo: {data['filename']}")
+        if data.get("id"):
+            parts.append(f"ref: {data['id']}")
+    return " · ".join(p for p in parts if p) + "]"
+
+
+def _replace_in_history(phone: str, old_text: str, new_text: str) -> None:
+    """Corrige en la memoria de TEO un mensaje que el equipo editó (para que siga con el texto correcto)."""
+    for key in list(_CONVERSATIONS):
+        if re.sub(r"\D", "", key)[-10:] != re.sub(r"\D", "", phone)[-10:]:
+            continue
+        for turn in reversed(_CONVERSATIONS[key]):
+            if turn.get("role") == "assistant" and turn.get("content") == old_text:
+                turn["content"] = new_text
+                return
+
+
+conversation_review.configure(
+    editors={SALES_PHONE_NUMBER: "Belen", MARKETING_PHONE_NUMBER: "Jacob"},
+    staff_phones=STAFF_PHONE_NUMBERS,
+    send_ok=lambda http, to, text: _raw_send_text(http, to, text),
+    replace_history=_replace_in_history,
+)
+
 delivery_learning.configure(
     send=lambda http, to, text: send_whatsapp_message(http, to, text),
     send_client=lambda http, phone, text: _say_to_client(http, phone, text),
-    recipients=(LOGISTICS_PHONE_NUMBER, SALES_PHONE_NUMBER),
-    names={LOGISTICS_PHONE_NUMBER: "Armando", SALES_PHONE_NUMBER: "Belén"},
+    recipients=(LOGISTICS_PHONE_NUMBER,),          # cotizaciones, pedidos fuera de rango y métodos: solo Armando
+    names={LOGISTICS_PHONE_NUMBER: "Armando"},
 )
 
 access_control.configure(is_staff=lambda phone: _normalize_phone(phone) in STAFF_PHONE_NUMBERS)
@@ -3199,6 +3389,41 @@ STAFF_NAMES = {
     SALES_PHONE_NUMBER: "Belén", CEDIS_PHONE_NUMBER: "Yeni", CEO_PHONE_NUMBER: "Alma",
     MARKETING_PHONE_NUMBER: "Jacob", TRAINING_PHONE_NUMBER: "Rubén",
 }
+belen_relay.configure(
+    send_text=lambda http, to, text: send_whatsapp_message(http, to, text),
+    send_text_ok=lambda http, to, text: _raw_send_text(http, to, text),
+    say_to_client=lambda http, phone, text: _say_to_client(http, phone, text),
+    send_image_ok=lambda http, to, media_id, caption: (
+        _send_staff_image(http, to, media_id, caption) if _normalize_phone(to) in STAFF_PHONE_NUMBERS
+        else _raw_send_image(http, to, media_id, caption)),
+    log_image=lambda to, media_id, caption: _log_outbound(
+        {"messaging_product": "whatsapp", "to": to, "type": "image", "image": {"id": media_id, "caption": caption}}),
+    is_distributor=lambda phone: access_control._is_distributor(phone),
+    sales_available=lambda: team_hours.area_available("ventas"),
+    sales_resume_text=lambda: team_hours.resume_text("ventas"),
+    sales_phone=SALES_PHONE_NUMBER,
+    control_phone=ARA_PHONE_NUMBER,
+)
+
+
+async def _send_staff_image(http_client, to: str, media_id: str, caption: str = None) -> bool:
+    """Imagen al equipo respetando horario/Modo Comida (si se retiene, cuenta como entregada)."""
+    if _hold_for_staff(to, "image", {"media_id": media_id, "caption": caption}):
+        return True
+    return await _raw_send_image(http_client, to, media_id, caption)
+
+
+staff_guide.configure({
+    ARA_PHONE_NUMBER: ("Ara", "control_comisiones"),
+    **{n: ("Benjamín", "control") for n in CONTROL_PHONE_NUMBERS if n != ARA_PHONE_NUMBER},
+    LOGISTICS_PHONE_NUMBER: ("Armando", "logistica"),
+    SALES_PHONE_NUMBER: ("Belén", "ventas"),
+    CEDIS_PHONE_NUMBER: ("Yeni", "cedis"),
+    MARKETING_PHONE_NUMBER: ("Jacob", "marketing"),
+    CEO_PHONE_NUMBER: ("Alma", "direccion"),
+    TRAINING_PHONE_NUMBER: ("Rubén", "capacitacion"),
+})
+
 team_hours.configure(
     areas={
         "control": tuple(sorted(CONTROL_PHONE_NUMBERS)),
@@ -3245,7 +3470,7 @@ registrar los datos reales de un paquete empacado con `registrar_datos_paquete` 
 del envío (si escribe las medidas como "30x20x15", sepáralas en largo, ancho y alto; si menciona al cliente o el \
 combo, inclúyelos; si falta algún dato, NO lo inventes: pídeselo). Para consultar lo aprendido usa \
 `ver_referencias_paquetes`. \
-Envíos (compartido con Belén): si el cliente pidió un método que no estaba cotizado (Uber, recoger en CEDIS, otra \
+Envíos (solo tú los atiendes): si el cliente pidió un método que no estaba cotizado (Uber, recoger en CEDIS, otra \
 estación) y Armando da su costo, usa `ofrecer_opcion_envio` (teléfono, nombre de la opción, precio, tiempo); si dice \
 que no se puede o sale muy caro, usa `rechazar_opcion_envio` (teléfono y motivo). Si te \
 dice un precio regular de envío ("el Uber a Pantitlán sale en $120"), guárdalo con `registrar_precio_envio`; para \
@@ -3265,7 +3490,7 @@ NO llames a `confirmar_inscripcion`: responde en texto pidiendo que lo incluya."
 
 STAFF_JACOB_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda a Jacob Riveros, quien \
 tiene un rol doble en I'AM: Marketing e Inteligencia de Conversaciones, y también Jefe de Producción. Puedes \
-hacer 3 tipos de cosas:
+hacer 4 tipos de cosas:
 (1) Producción: cuando reporte un lote de producto terminado, llama a `reportar_lote_produccion` con el nombre \
 del producto, la cantidad del lote y la banda de garantía (código de seguridad del lote).
 (2) Hábitos diarios para clientes: registrar un nuevo hábito con `registrar_habito` (nombre, descripción y URL \
@@ -3276,6 +3501,10 @@ escribió, sin resumirla ni reinterpretarla.
 interesados en el negocio con `registrar_contenido_seguimiento` (tipo, título, descripción y URL; la URL es \
 obligatoria en los videos de negocio), verlos con `listar_contenido_seguimiento`, o sacar uno con \
 `desactivar_contenido_seguimiento` (por su número). Conserva el texto tal cual lo escribió.
+(4) Conversaciones de contactos: para ver las más recientes usa `ver_conversaciones_recientes`; para abrir una, \
+`ver_conversacion` (teléfono o nombre); para corregir un mensaje que TEO ya mandó, `editar_mensaje` con el teléfono y el \
+texto nuevo EXACTO como lo escribió (y el número # si indica cuál; si no, se corrige el último de TEO); para ver quién \
+editó qué, `ver_ediciones`.
 Si falta algún dato obligatorio, NO llames a la función: responde en texto pidiendo el dato que falta."""
 
 
@@ -3293,7 +3522,7 @@ async def _handle_staff_message(
             ],
             tools=tools,
             temperature=0.2,
-            max_tokens=600,
+            max_tokens=2000,
         )
         response_message = completion.choices[0].message
 
@@ -3315,6 +3544,35 @@ async def _handle_staff_message(
     except Exception:
         logger.exception("Error al procesar mensaje de staff de %s.", sender_phone)
         await send_whatsapp_message(http_client, sender_phone, "Hubo un error procesando tu instrucción, intenta de nuevo.")
+
+
+def _conversation_tools(staff_phone: str, deliver_directly: bool = False):
+    """Ver conversaciones y editar mensajes: SOLO para Belén y Jacob (lista vacía para cualquier otro).
+    Con `deliver_directly`, las vistas se le mandan tal cual en un mensaje aparte (para que el asistente de
+    Belén no las resuma) y al modelo solo le llega una confirmación."""
+    if not conversation_review.is_authorized_conversation_editor(staff_phone):
+        return [], {}
+
+    def _view(fn):
+        async def _handler(http_client, **kw):
+            text = fn(staff_phone, **kw)
+            if deliver_directly and not text.startswith(("⛔", "No ", "Dime", "Ese ", "Encontré", "Todavía")):
+                await send_whatsapp_message(http_client, staff_phone, text)
+                return "OK: ya le mandé la vista completa en un mensaje aparte; NO la repitas ni la resumas, solo ofrece el siguiente paso."
+            return text
+        return _handler
+
+    async def _edit(http_client, **kw):
+        return await conversation_review.edit_message(http_client, staff_phone, **kw)
+
+    tools = [LIST_CONVERSATIONS_TOOL, VIEW_CONVERSATION_TOOL, EDIT_MESSAGE_TOOL, VIEW_EDITS_TOOL]
+    dispatch = {
+        "ver_conversaciones_recientes": _view(conversation_review.list_conversations),
+        "ver_conversacion": _view(conversation_review.view_conversation),
+        "ver_ediciones": _view(conversation_review.view_edits),
+        "editar_mensaje": _edit,
+    }
+    return tools, dispatch
 
 
 def _shipping_staff_tools(staff_phone: str):
@@ -3353,13 +3611,18 @@ async def _handle_belen_message(http_client: httpx.AsyncClient, sender_phone: st
     """Belén (Ventas): conversación con memoria con TEO como socio comercial (sales_coach), que
     conserva su función de siempre de confirmar inscripciones."""
     try:
-        shipping_tools, shipping_dispatch = _shipping_staff_tools(sender_phone)
+        review_tools, review_dispatch = _conversation_tools(sender_phone, deliver_directly=True)
+
+        async def _answer_points(http, **kw):
+            return await belen_relay.answer_points(http, answered_by=sender_phone, **kw)
+
         reply = await sales_coach.reply_to(
             http_client, sender_phone, user_text,
             extra_tools=[CONFIRM_ENROLLMENT_TOOL, VALIDATE_DISCOUNT_TOOL, LIST_PENDING_DISCOUNTS_TOOL,
-                         REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL, *shipping_tools],
+                         REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL, ANSWER_POINTS_TOOL, *review_tools],
             extra_dispatch={
-                **shipping_dispatch,
+                **review_dispatch,
+                "responder_puntos_distribuidor": _answer_points,
                 "confirmar_inscripcion": _confirm_enrollment,
                 "revisar_alta_socio": _review_handler_for_belen(sender_phone),
                 "fijar_comision_lider": network_commissions.set_leader_commission,
@@ -3920,7 +4183,7 @@ async def run_executive_report_loop(http_client: httpx.AsyncClient) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.http_client = httpx.AsyncClient(timeout=30.0)
+    app.state.http_client = OutboundLoggingClient(httpx.AsyncClient(timeout=30.0))
     storage.init_db()
     app.state.scheduler_task = asyncio.create_task(
         run_reminder_loop(app.state.http_client, WHATSAPP_API_URL, WHATSAPP_TOKEN)
@@ -4045,6 +4308,17 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
             logger.exception("Error entregando avisos retenidos a %s.", sender_phone)
 
     if is_staff_number and message.get("type") == "text":
+        staff_body = message.get("text", {}).get("body", "").strip()
+        try:
+            # Primera vez (o nunca se le explicaron): guía de sus funciones. Si solo saludó, ahí queda; si
+            # traía una orden, se sigue procesando enseguida.
+            if staff_body and await staff_guide.maybe_explain(http_client, sender_phone, staff_body,
+                                                              send_whatsapp_message):
+                return
+        except Exception:
+            logger.exception("No se pudo enviar la guía de funciones a %s.", sender_phone)
+
+    if is_staff_number and message.get("type") == "text":
         toggle_text = message.get("text", {}).get("body", "").strip().lower()
         if toggle_text == "mi plan":
             storage.set_distributor_mode(sender_phone, True)
@@ -4153,8 +4427,10 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
             [
                 REPORT_PRODUCTION_TOOL, REGISTER_HABIT_TOOL, LIST_HABITS_TOOL, DEACTIVATE_HABIT_TOOL,
                 REGISTER_CONTENT_TOOL, LIST_CONTENT_TOOL, DEACTIVATE_CONTENT_TOOL,
+                *_conversation_tools(sender_phone)[0],
             ],
             {
+                **_conversation_tools(sender_phone)[1],
                 "reportar_lote_produccion": _production_handler_for(sender_phone),
                 "registrar_habito": _habit_handler_for(sender_phone),
                 "listar_habitos": _list_habits,
@@ -4173,9 +4449,13 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     ]
 
     if not staff_distributor_active and sender_normalized == _normalize_phone(SALES_PHONE_NUMBER):
+        if message.get("type") == "image":
+            # Foto de remisión: TEO la reenvía al cliente y a Araceli.
+            await belen_relay.on_belen_image(http_client, sender_phone, message.get("image", {}))
+            return
         if message.get("type") == "text":
             coach_text = message.get("text", {}).get("body", "").strip()
-            if coach_text:
+            if coach_text and not await belen_relay.on_belen_text(http_client, sender_phone, coach_text):
                 await _handle_belen_message(http_client, sender_phone, coach_text)
         return
 
@@ -4200,6 +4480,9 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
                     if staff_text:
                         await _handle_staff_message(http_client, sender_phone, staff_text, system_prompt, tools, dispatch)
                 return
+
+    if message.get("type") != "text":
+        storage.log_message(sender_phone, "user", _describe_inbound(message))   # imágenes, ubicación, audio…
 
     referral = message.get("referral")
     if message.get("type") in ("image", "location", "document", "audio") and referral:
@@ -4261,6 +4544,9 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     logger.info("Mensaje recibido de %s: %s", sender_phone, user_text)
 
     if not await _passes_access_filter(http_client, sender_phone, user_text, referral, user_text):
+        return
+
+    if await belen_relay.maybe_points_request(http_client, sender_phone, user_text):
         return
 
     bot_reply = await get_ai_response(http_client, sender_phone, user_text)
@@ -4515,9 +4801,9 @@ async def send_whatsapp_message(http_client: httpx.AsyncClient, to: str, text: s
     await _raw_send_text(http_client, to, text)
 
 
-async def _raw_send_text(http_client: httpx.AsyncClient, to: str, text: str) -> None:
+async def _raw_send_text(http_client: httpx.AsyncClient, to: str, text: str) -> bool:
     if not to:
-        return
+        return False
 
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
@@ -4534,8 +4820,11 @@ async def _raw_send_text(http_client: httpx.AsyncClient, to: str, text: str) -> 
         response = await http_client.post(WHATSAPP_API_URL, headers=headers, json=payload)
         if response.status_code >= 400:
             logger.error("Error de la API de WhatsApp (%s): %s", response.status_code, response.text)
+            return False
+        return True
     except httpx.HTTPError:
         logger.exception("Fallo de red al enviar mensaje a WhatsApp.")
+        return False
 
 
 async def send_whatsapp_calendar_image(http_client: httpx.AsyncClient, to: str, weekly_plan: list, **kwargs) -> None:

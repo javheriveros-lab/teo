@@ -342,6 +342,9 @@ def init_db() -> None:
         _init_package_tables(conn)
         _init_access_columns(conn)
         _init_delivery_tables(conn)
+        _init_review_tables(conn)
+        _init_staff_onboarding(conn)
+        _init_belen_relay(conn)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS campaign_content (
@@ -637,10 +640,35 @@ def mark_reminder_sent(reminder_id: int, today_str: str) -> None:
         conn.execute("UPDATE reminders SET last_sent_date = ? WHERE id = ?", (today_str, reminder_id))
 
 
+MEDIA_MARK = "[📎 "          # etiqueta genérica de un medio recibido (imagen, ubicación, audio…)
+DEDUP_SECONDS = 120
+
+
 def log_message(phone: str, role: str, content: str) -> None:
     """Guarda un turno de conversación (para poder consultarlas después; no es la memoria
-    que usa el modelo, esa sigue viviendo en proceso)."""
+    que usa el modelo, esa sigue viviendo en proceso).
+
+    Como los envíos ya se registran solos en la capa de salida, si el mismo texto de TEO se registra dos
+    veces seguidas (una en el envío y otra en el flujo que lo mandó) solo queda una fila. Y si un flujo
+    describe un medio que acaba de llegar ("[comprobante de pago]"), se agrega como detalle a la etiqueta
+    genérica de ese medio en lugar de crear otra fila."""
+    content = content if content is not None else ""
     with _connection() as conn:
+        last = conn.execute(
+            "SELECT id, role, content, (julianday('now') - julianday(created_at)) * 86400 AS age FROM conversations "
+            "WHERE substr(phone, -10) = ? AND phone NOT GLOB '*[^0-9]*' ORDER BY id DESC LIMIT 1",
+            (_digits10(phone),),
+        ).fetchone() if re.fullmatch(r"\d{10,}", phone or "") else None
+        recent = last is not None and (last["age"] or 0) <= DEDUP_SECONDS
+        if recent and role == "assistant" and last["role"] == "assistant" and last["content"] == content:
+            return
+        if (recent and role == "user" and last["role"] == "user" and content.startswith("[")
+                and not content.startswith(MEDIA_MARK) and last["content"].startswith(MEDIA_MARK)
+                and " (" not in last["content"].split("·")[0]):
+            detail = content.strip("[] ")
+            merged = re.sub(r"(recibid[ao])", lambda m: f"{m.group(1)} ({detail})", last["content"], count=1)
+            conn.execute("UPDATE conversations SET content = ? WHERE id = ?", (merged, last["id"]))
+            return
         conn.execute(
             "INSERT INTO conversations (phone, role, content) VALUES (?, ?, ?)",
             (phone, role, content),
@@ -2806,3 +2834,285 @@ def get_delivery_habits(phone: str) -> list:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM delivery_habits WHERE phone_last10 = ? ORDER BY times_used DESC, confirmed DESC, "
             "last_used_at DESC", (_digits10(phone),))]
+
+
+# ---------------------------------------------------------------------------
+# Revisión de conversaciones por el equipo (Belén y Jacob) y auditoría de ediciones
+# ---------------------------------------------------------------------------
+
+def _init_review_tables(conn) -> None:
+    _ensure_column(conn, "conversations", "original_content", "original_content TEXT")
+    _ensure_column(conn, "conversations", "edited_by", "edited_by TEXT")
+    _ensure_column(conn, "conversations", "edited_at", "edited_at TEXT")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS message_edits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER,
+            phone TEXT NOT NULL,
+            editor_phone TEXT NOT NULL,
+            editor_name TEXT NOT NULL,
+            original_text TEXT,
+            edited_text TEXT NOT NULL,
+            delivery_status TEXT NOT NULL,
+            edited_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    _ensure_column(conn, "message_edits", "part_count", "part_count INTEGER NOT NULL DEFAULT 1")
+
+
+def list_recent_conversations(limit: int = 10, exclude_last10: tuple = ()) -> list:
+    """Últimas conversaciones de contactos (no claves internas como 'coach:'), una fila por teléfono."""
+    params = list(exclude_last10)
+    excl = f"AND substr(phone, -10) NOT IN ({','.join('?' * len(params))})" if params else ""
+    sql = (
+        "SELECT substr(phone, -10) AS last10, MAX(id) AS last_id, COUNT(*) AS total, MAX(created_at) AS last_at "
+        "FROM conversations WHERE phone NOT GLOB '*[^0-9]*' AND length(phone) >= 10 " + excl +
+        " GROUP BY substr(phone, -10) ORDER BY last_id DESC LIMIT ?"
+    )
+    with _connection() as conn:
+        rows = [dict(r) for r in conn.execute(sql, (*params, limit))]
+        for row in rows:
+            last = conn.execute("SELECT phone, role, content FROM conversations WHERE id = ?",
+                                (row["last_id"],)).fetchone()
+            row.update(phone=last["phone"], last_role=last["role"], last_content=last["content"])
+        return rows
+
+
+def get_conversation_rows(phone: str, limit: int = 15) -> list:
+    with _connection() as conn:
+        rows = conn.execute(
+            "SELECT id, phone, role, content, created_at, original_content, edited_by, edited_at FROM conversations "
+            "WHERE substr(phone, -10) = ? AND phone NOT GLOB '*[^0-9]*' ORDER BY id DESC LIMIT ?",
+            (_digits10(phone), limit),
+        ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+
+def get_conversation_message(message_id: int):
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM conversations WHERE id = ?", (message_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def last_assistant_message(phone: str):
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM conversations WHERE substr(phone, -10) = ? AND phone NOT GLOB '*[^0-9]*' "
+            "AND role = 'assistant' ORDER BY id DESC LIMIT 1", (_digits10(phone),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def apply_message_edit(message_id: int, new_text: str, editor_name: str) -> None:
+    with _connection() as conn:
+        conn.execute(
+            "UPDATE conversations SET original_content = COALESCE(original_content, content), content = ?, "
+            "edited_by = ?, edited_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (new_text, editor_name, message_id),
+        )
+
+
+def log_message_edit(*, conversation_id, phone: str, editor_phone: str, editor_name: str, original_text: str,
+                     edited_text: str, delivery_status: str, part_count: int = 1) -> int:
+    with _connection() as conn:
+        return conn.execute(
+            "INSERT INTO message_edits (conversation_id, phone, editor_phone, editor_name, original_text, edited_text, "
+            "delivery_status, part_count) VALUES (?,?,?,?,?,?,?,?)",
+            (conversation_id, phone, editor_phone, editor_name, original_text, edited_text, delivery_status,
+             part_count),
+        ).lastrowid
+
+
+def list_message_edits(phone: str = None, limit: int = 10) -> list:
+    sql, params = "SELECT * FROM message_edits", []
+    if phone:
+        sql += " WHERE substr(phone, -10) = ?"
+        params.append(_digits10(phone))
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(sql + " ORDER BY id DESC LIMIT ?", (*params, limit))]
+
+
+def find_conversation_phones_by_name(name: str, limit: int = 5) -> list:
+    """Teléfonos con conversación cuyo nombre guardado (cliente o ficha verificada) coincide."""
+    like = f"%{(name or '').strip()}%"
+    with _connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT c.phone, c.name FROM customers c WHERE c.name LIKE ? AND EXISTS "
+            "(SELECT 1 FROM conversations v WHERE substr(v.phone, -10) = substr(c.phone, -10)) LIMIT ?",
+            (like, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Equipo interno: si ya se le explicaron sus funciones
+# ---------------------------------------------------------------------------
+
+def _init_staff_onboarding(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS staff_onboarding (
+            phone_last10 TEXT PRIMARY KEY,
+            funciones_explicadas INTEGER NOT NULL DEFAULT 0,
+            fecha_funciones_explicadas TEXT
+        )
+        """
+    )
+
+
+def staff_functions_explained(phone: str) -> bool:
+    with _connection() as conn:
+        row = conn.execute("SELECT funciones_explicadas FROM staff_onboarding WHERE phone_last10 = ?",
+                           (_digits10(phone),)).fetchone()
+        return bool(row and row["funciones_explicadas"])
+
+
+def get_staff_onboarding(phone: str) -> dict:
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM staff_onboarding WHERE phone_last10 = ?", (_digits10(phone),)).fetchone()
+        return dict(row) if row else {"phone_last10": _digits10(phone), "funciones_explicadas": 0,
+                                      "fecha_funciones_explicadas": None}
+
+
+def mark_staff_functions_explained(phone: str) -> None:
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO staff_onboarding (phone_last10, funciones_explicadas, fecha_funciones_explicadas) "
+            "VALUES (?, 1, CURRENT_TIMESTAMP) ON CONFLICT(phone_last10) DO UPDATE SET funciones_explicadas = 1, "
+            "fecha_funciones_explicadas = CURRENT_TIMESTAMP",
+            (_digits10(phone),),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Belén: remisiones que reenvía TEO y consultas de puntos de distribuidores
+# ---------------------------------------------------------------------------
+
+def _init_belen_relay(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS remissions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id TEXT NOT NULL,
+            caption TEXT,
+            client_phone TEXT,
+            order_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'pendiente_cliente',
+            sent_by TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            sent_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS points_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phone TEXT NOT NULL,
+            question TEXT,
+            status TEXT NOT NULL DEFAULT 'esperando',
+            answer TEXT,
+            answered_by TEXT,
+            asked_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            answered_at TEXT
+        )
+        """
+    )
+
+
+def create_remission(media_id: str, caption: str, sent_by: str) -> int:
+    with _connection() as conn:
+        return conn.execute("INSERT INTO remissions (media_id, caption, sent_by) VALUES (?,?,?)",
+                            (media_id, caption, sent_by)).lastrowid
+
+
+def get_pending_remission():
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM remissions WHERE status = 'pendiente_cliente' "
+                           "AND julianday('now') - julianday(created_at) <= 0.5 ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+
+def mark_remission_sent(remission_id: int, client_phone: str, order_id=None) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE remissions SET status = 'enviada', client_phone = ?, order_id = ?, "
+                     "sent_at = CURRENT_TIMESTAMP WHERE id = ?", (client_phone, order_id, remission_id))
+
+
+def mark_remission_failed(remission_id: int, client_phone: str) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE remissions SET status = 'fallida', client_phone = ? WHERE id = ?",
+                     (client_phone, remission_id))
+
+
+def get_remission(remission_id: int):
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM remissions WHERE id = ?", (remission_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def recent_paid_orders(days: int = 21, limit: int = 8) -> list:
+    """Pedidos de productos con pago confirmado recientes (candidatos de una remisión), más nuevo primero."""
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM orders WHERE COALESCE(kind, 'pedido') != 'inscripcion' "
+            "AND (status = 'autorizado' OR products_paid_at IS NOT NULL) "
+            "AND julianday('now') - julianday(COALESCE(updated_at, created_at)) <= ? "
+            "ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT ?", (days, limit))]
+
+
+def find_customers_by_name(name: str, limit: int = 5) -> list:
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT phone, name FROM customers WHERE name LIKE ? ORDER BY updated_at DESC LIMIT ?",
+            (f"%{(name or '').strip()}%", limit))]
+
+
+def find_customer_by_empresario_id(empresario_id: str):
+    norm = re.sub(r"[^0-9a-z]", "", (empresario_id or "").lower())
+    if not norm:
+        return None
+    with _connection() as conn:
+        for row in conn.execute("SELECT phone, name, empresario_id FROM customers WHERE empresario_id IS NOT NULL"):
+            if re.sub(r"[^0-9a-z]", "", row["empresario_id"].lower()) == norm:
+                return dict(row)
+    return None
+
+
+def get_wait_ticket(ticket_id: int):
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM wait_tickets WHERE id = ?", (ticket_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def create_points_request(phone: str, question: str) -> int:
+    with _connection() as conn:
+        return conn.execute("INSERT INTO points_requests (phone, question) VALUES (?, ?)",
+                            (phone, question)).lastrowid
+
+
+def get_waiting_points_request(phone: str):
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM points_requests WHERE substr(phone, -10) = ? AND status = 'esperando' "
+                           "ORDER BY id DESC LIMIT 1", (_digits10(phone),)).fetchone()
+        return dict(row) if row else None
+
+
+def list_waiting_points_requests() -> list:
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM points_requests WHERE status = 'esperando' ORDER BY id")]
+
+
+def answer_points_request(request_id: int, answer: str, answered_by: str) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE points_requests SET status = 'respondida', answer = ?, answered_by = ?, "
+                     "answered_at = CURRENT_TIMESTAMP WHERE id = ?", (answer, answered_by, request_id))
+
+
+def get_points_request(request_id: int):
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM points_requests WHERE id = ?", (request_id,)).fetchone()
+        return dict(row) if row else None

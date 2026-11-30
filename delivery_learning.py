@@ -1,9 +1,9 @@
-"""Envíos con Armando (Logística) y Belén (Ventas): avisos de cotización y de método elegido, y aprendizaje
+"""Envíos con Armando (Logística): avisos de cotización y de método elegido, y aprendizaje
 progresivo de precios regulares de envío y hábitos de entrega de cada cliente/distribuidor.
 
-- Avisos al equipo: la misma información le llega a Armando y a Belén, sin duplicados (tabla
+- Avisos al equipo: los avisos le llegan a Armando (solo a él), sin duplicados (tabla
   `staff_notices`, una vez por pedido + tipo + clave + destinatario).
-- Precios regulares: cada envío elegido (o registrado a mano por Armando/Belén) queda en
+- Precios regulares: cada envío elegido (o registrado a mano por Armando) queda en
   `shipping_price_history` con el método, la zona y la distancia. Se usa SOLO como referencia histórica
   orientativa para el equipo; nunca sustituye la cotización ni su aprobación.
 - Hábitos: `delivery_habits` cuenta cuántas veces cada contacto usa cada método (paquetería a domicilio,
@@ -40,7 +40,7 @@ _METHOD_WORDS = (
 
 _send = None          # async (http, to, text)
 _send_client = None   # async (http, phone, text) — envía al cliente y lo deja en su historial
-_recipients = ()      # (teléfono de Armando, teléfono de Belén)
+_recipients = ()      # (teléfono de Armando)
 _names = {}
 
 
@@ -103,11 +103,11 @@ def _staff_name(phone: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Avisos al equipo (Armando + Belén)
+# Avisos al equipo (Armando)
 # ---------------------------------------------------------------------------
 
 async def notify_team(http_client, order_id: int, kind: str, key: str, text: str, exclude: str = None) -> int:
-    """Manda `text` a Armando y a Belén una sola vez por (pedido, tipo, clave). Devuelve cuántos avisos salieron."""
+    """Manda `text` al equipo de envíos (Armando) una sola vez por (pedido, tipo, clave). Devuelve cuántos avisos salieron."""
     sent = 0
     for phone in _recipients:
         if exclude and re.sub(r"\D", "", exclude)[-10:] == re.sub(r"\D", "", phone)[-10:]:
@@ -145,7 +145,7 @@ def location_text(order: dict) -> str:
 
 
 async def on_method_chosen(http_client, order: dict, chosen: dict) -> str:
-    """El cliente eligió su envío: guarda el método, aprende precio y hábito, y avisa a Armando y Belén."""
+    """El cliente eligió su envío: guarda el método, aprende precio y hábito, y avisa a Armando."""
     method = classify_method(chosen.get("nombre"))
     new_for_order = order.get("delivery_method") != method      # repetir la misma elección no suma uso
     storage.set_delivery_method(order["id"], method)
@@ -215,7 +215,7 @@ async def on_unlisted_method(http_client, order: dict, requested: str, fallback:
 
 async def offer_option(http_client, telefono_cliente: str = None, nombre: str = None, precio: float = None,
                        eta: str = None, offered_by: str = None, **_ignored) -> str:
-    """Armando o Belén agregan una opción de envío (Uber, CEDIS, etc.) a un pedido ya cotizado."""
+    """Armando agrega una opción de envío (Uber, CEDIS, etc.) a un pedido ya cotizado."""
     digits = re.sub(r"\D", "", telefono_cliente or "")
     if not digits or not nombre or precio is None:
         return "Necesito el teléfono del cliente, el nombre de la opción y su precio."
@@ -283,7 +283,7 @@ def price_reference_line(order: dict, method: str = None) -> str:
 async def register_price(http_client, metodo: str = None, precio: float = None, telefono_cliente: str = None,
                          zona: str = None, distancia_km: float = None, notas: str = None, recorded_by: str = None,
                          **_ignored) -> str:
-    """Armando o Belén registran un precio regular de envío (por cliente/distribuidor, zona o método)."""
+    """Armando registra un precio regular de envío (por cliente/distribuidor, zona o método)."""
     price = _parse_price(precio)
     if not metodo or price is None:
         return "Necesito al menos el método de envío y el precio (ej. 'Uber a Pantitlán $120')."
@@ -359,7 +359,7 @@ def stage_note(phone: str, order: dict = None):
         return None
     waiting = ""
     if order.get("status") == "cotizado" and order.get("shipping_request"):
-        waiting = (f"ESPERANDO AL EQUIPO: pidió '{order['shipping_request']}' (no cotizado) y Armando/Belén lo están "
+        waiting = (f"ESPERANDO AL EQUIPO: pidió '{order['shipping_request']}' (no cotizado) y Armando lo está "
                    f"confirmando" + (f"; si no se puede, se le cobra automáticamente con su respaldo "
                                      f"'{order['shipping_fallback']}'" if order.get("shipping_fallback") else "")
                    + ". No inventes precio. Si decide no esperar y elige una opción cotizada, llama `elegir_envio` con "

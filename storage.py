@@ -2722,6 +2722,15 @@ def _init_delivery_tables(conn) -> None:
     _ensure_column(conn, "orders", "delivery_method", "delivery_method TEXT")
     _ensure_column(conn, "orders", "shipping_request", "shipping_request TEXT")
     _ensure_column(conn, "orders", "shipping_fallback", "shipping_fallback TEXT")
+    # Envíos foráneos (directos al cliente, solo FedEx/Estafeta) y desglose del total
+    for column, ddl in (("is_foreign", "is_foreign INTEGER NOT NULL DEFAULT 0"),
+                        ("shipping_address_json", "shipping_address_json TEXT"), ("dest_state", "dest_state TEXT"),
+                        ("dest_cp", "dest_cp TEXT"), ("shipping_carrier", "shipping_carrier TEXT"),
+                        ("products_subtotal", "products_subtotal REAL"), ("shipping_amount", "shipping_amount REAL"),
+                        ("order_total", "order_total REAL")):
+        _ensure_column(conn, "orders", column, ddl)
+    for column in ("carrier", "state", "postal_code"):
+        _ensure_column(conn, "shipping_price_history", column, f"{column} TEXT")
 
 
 def claim_staff_notice(order_id: int, kind: str, notice_key: str, recipient: str) -> bool:
@@ -2740,6 +2749,26 @@ def set_delivery_method(order_id: int, method: str) -> None:
                      (method, order_id))
 
 
+def set_foreign_address(order_id: int, address_json: str, state: str, postal_code: str, foreign: bool) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET shipping_address_json = ?, dest_state = ?, dest_cp = ?, is_foreign = ?, "
+                     "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                     (address_json, state, postal_code, 1 if foreign else 0, order_id))
+
+
+def mark_order_foreign(order_id: int) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET is_foreign = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (order_id,))
+
+
+def set_order_totals(order_id: int, carrier: str, products_subtotal, shipping_amount, order_total) -> None:
+    """Desglose del cobro: productos + envío = total (se guardan los tres montos y la paquetería)."""
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET shipping_carrier = ?, products_subtotal = ?, shipping_amount = ?, "
+                     "order_total = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                     (carrier, products_subtotal, shipping_amount, order_total, order_id))
+
+
 def set_shipping_request(order_id: int, request: str = None, fallback: str = None) -> None:
     """Método no cotizado que el cliente pidió (esperando al equipo) y su opción cotizada de respaldo."""
     with _connection() as conn:
@@ -2756,7 +2785,8 @@ def set_shipping_options(order_id: int, options_json: str) -> None:
 def record_shipping_price(*, method: str, price: float, source: str, order_id: int = None, phone: str = None,
                           empresario_id: str = None, option_name: str = None, zone: str = None,
                           distance_km: float = None, weight_kg: float = None, notes: str = None,
-                          recorded_by: str = None) -> int:
+                          recorded_by: str = None, carrier: str = None, state: str = None,
+                          postal_code: str = None) -> int:
     with _connection() as conn:
         if order_id is not None and source == "elegido":
             # Un registro "elegido" por pedido (reemplaza el anterior y la opción "ofrecido" que se eligió).
@@ -2764,16 +2794,24 @@ def record_shipping_price(*, method: str, price: float, source: str, order_id: i
                          "(source = 'ofrecido' AND option_name = ?))", (order_id, option_name))
         return conn.execute(
             "INSERT INTO shipping_price_history (order_id, phone, empresario_id, method, option_name, zone, "
-            "distance_km, weight_kg, price, source, notes, recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "distance_km, weight_kg, price, source, notes, recorded_by, carrier, state, postal_code) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (order_id, _digits10(phone) if phone else None, empresario_id, method, option_name, zone, distance_km,
-             weight_kg, price, source, notes, recorded_by),
+             weight_kg, price, source, notes, recorded_by, carrier, state, postal_code),
         ).lastrowid
 
 
 def shipping_price_stats(*, phone: str = None, empresario_id: str = None, method: str = None,
-                         zone: str = None, distance_km: float = None, distance_tolerance_km: float = 5.0) -> dict:
+                         zone: str = None, distance_km: float = None, distance_tolerance_km: float = 5.0,
+                         state: str = None, carrier: str = None) -> dict:
     """Promedio/rango de precios de envío históricos con los filtros dados, o None si no hay datos."""
     where, params = [], []
+    if state:
+        where.append("lower(state) = lower(?)")
+        params.append(state)
+    if carrier:
+        where.append("carrier = ?")
+        params.append(carrier)
     if phone:
         where.append("phone = ?")
         params.append(_digits10(phone))

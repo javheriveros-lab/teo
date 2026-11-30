@@ -18,6 +18,7 @@ import logging
 import re
 import unicodedata
 
+import foreign_shipping
 import storage
 
 logger = logging.getLogger("teo.envios")
@@ -135,6 +136,9 @@ def customer_label(order: dict) -> str:
 
 def location_text(order: dict) -> str:
     parts = []
+    address = foreign_shipping.address_from_order(order)
+    if address:
+        parts.append(foreign_shipping.address_text(address))
     if order.get("dest_location_name"):
         parts.append(order["dest_location_name"])
     if order.get("dest_lat") is not None and order.get("dest_lng") is not None:
@@ -151,12 +155,14 @@ async def on_method_chosen(http_client, order: dict, chosen: dict) -> str:
     storage.set_delivery_method(order["id"], method)
     price = _parse_price(chosen.get("precio"))
     customer = storage.get_customer(order["phone"]) or {}
+    carrier = foreign_shipping.carrier_of(chosen.get("nombre"))
     if price is not None:
         storage.record_shipping_price(
             method=method, price=price, source="elegido", order_id=order["id"], phone=order["phone"],
             empresario_id=customer.get("empresario_id"), option_name=chosen.get("nombre"),
-            zone=zone_of(order.get("dest_lat"), order.get("dest_lng")), distance_km=order.get("distance_km"),
-            weight_kg=order.get("total_weight_kg"),
+            zone=zone_of(order.get("dest_lat"), order.get("dest_lng")) or foreign_shipping.zone_label(order) or None,
+            distance_km=order.get("distance_km"), weight_kg=order.get("total_weight_kg"), carrier=carrier,
+            state=order.get("dest_state"), postal_code=order.get("dest_cp"),
         )
     storage.record_delivery_habit(order["phone"], method, detail=chosen.get("nombre"), confirmed=True,
                                   count_use=new_for_order)
@@ -170,7 +176,12 @@ async def on_method_chosen(http_client, order: dict, chosen: dict) -> str:
         f"Costo de envío: {_money(price) if price is not None else chosen.get('precio')} · Entrega estimada: "
         f"{chosen.get('eta') or 'por confirmar'}\n"
         f"Estado del pago: {paid}\n"
-        f"Ubicación:\n{location_text(order)}"
+        + (f"Total: productos ${order['products_subtotal']:,.0f} + envío ${order['shipping_amount']:,.0f} = "
+           f"*${order['order_total']:,.0f}*\n" if order.get("order_total") is not None
+           and order.get("products_subtotal") is not None and not order.get("products_paid_at") else "")
+        + (f"🌎 *ENVÍO FORÁNEO directo al cliente final* (no pasa por el distribuidor) por {carrier or 'paquetería'}\n"
+           if foreign_shipping.is_foreign(order) else "")
+        + f"Ubicación:\n{location_text(order)}"
     )
     await notify_team(http_client, order["id"], "metodo_envio", f"{method}:{chosen.get('nombre')}", text)
     logger.info("Método de envío %s (%s) del pedido %s avisado al equipo.", method, chosen.get("nombre"), order["id"])
@@ -229,6 +240,9 @@ async def offer_option(http_client, telefono_cliente: str = None, nombre: str = 
     price = _parse_price(precio)
     if price is None or price < 0 or price > 5000:
         return "El precio de envío no parece válido (0 a $5,000)."
+    if foreign_shipping.is_foreign(order) and foreign_shipping.carrier_of(nombre) not in foreign_shipping.ALLOWED_CARRIERS:
+        return ("Ese pedido es FORÁNEO: solo se envía por FedEx o Estafeta directo al cliente. Dame la opción con una "
+                "de esas paqueterías (ej. 'opción 55…, FedEx Express, $320, 1-2 días').")
     options = json.loads(order.get("shipping_options_json") or "[]")
     options = [o for o in options if _norm(o["nombre"]) != _norm(nombre)]
     options.append({"nombre": nombre, "precio": round(price), "eta": eta or "por confirmar"})
@@ -238,6 +252,7 @@ async def offer_option(http_client, telefono_cliente: str = None, nombre: str = 
         method=method, price=price, source="ofrecido", order_id=order["id"], phone=order["phone"],
         option_name=nombre, zone=zone_of(order.get("dest_lat"), order.get("dest_lng")),
         distance_km=order.get("distance_km"), recorded_by=offered_by, notes="opción ofrecida al cliente",
+        carrier=foreign_shipping.carrier_of(nombre), state=order.get("dest_state"), postal_code=order.get("dest_cp"),
     )
     offered = {"nombre": nombre, "precio": round(price), "eta": eta or "por confirmar"}
     order = storage.get_order(order["id"])
@@ -268,7 +283,15 @@ def price_reference_line(order: dict, method: str = None) -> str:
     if own:
         lines.append(f"este cliente: {own['n']} envío(s), promedio {_money(own['avg'])} "
                      f"(rango {_money(own['min'])}–{_money(own['max'])})")
-    if order.get("distance_km") is not None:
+    if order.get("dest_state"):
+        same_state = storage.shipping_price_stats(method=method, state=order["dest_state"])
+        if same_state and (not own or same_state["n"] > own["n"]):
+            per_carrier = [f"{c} {_money(st['avg'])}" for c in foreign_shipping.ALLOWED_CARRIERS
+                           if (st := storage.shipping_price_stats(state=order["dest_state"], carrier=c))]
+            lines.append(f"mismo estado ({order['dest_state']}): {same_state['n']} envío(s), promedio "
+                         f"{_money(same_state['avg'])} (rango {_money(same_state['min'])}–{_money(same_state['max'])})"
+                         + (f" · por paquetería: {', '.join(per_carrier)}" if per_carrier else ""))
+    if order.get("distance_km") is not None and not order.get("dest_state"):
         near = storage.shipping_price_stats(method=method, distance_km=order["distance_km"])
         if near and (not own or near["n"] > own["n"]):
             lines.append(f"zona similar (±5 km): {near['n']} envío(s), promedio {_money(near['avg'])} "
@@ -282,6 +305,7 @@ def price_reference_line(order: dict, method: str = None) -> str:
 
 async def register_price(http_client, metodo: str = None, precio: float = None, telefono_cliente: str = None,
                          zona: str = None, distancia_km: float = None, notas: str = None, recorded_by: str = None,
+                         paqueteria: str = None, estado: str = None, codigo_postal: str = None,
                          **_ignored) -> str:
     """Armando registra un precio regular de envío (por cliente/distribuidor, zona o método)."""
     price = _parse_price(precio)
@@ -292,11 +316,18 @@ async def register_price(http_client, metodo: str = None, precio: float = None, 
     method = metodo if metodo in METHOD_LABELS else classify_method(metodo)
     phone = re.sub(r"\D", "", telefono_cliente or "") or None
     customer = storage.get_customer(phone) if phone else None
+    carrier = foreign_shipping.carrier_of(f"{paqueteria or ''} {metodo}")
     storage.record_shipping_price(
         method=method, price=price, source="manual", phone=phone,
-        empresario_id=(customer or {}).get("empresario_id"), option_name=metodo, zone=zona,
-        distance_km=distancia_km, notes=notas, recorded_by=recorded_by,
+        empresario_id=(customer or {}).get("empresario_id"), option_name=paqueteria or metodo, zone=zona,
+        distance_km=distancia_km, notes=notas, recorded_by=recorded_by, carrier=carrier, state=estado,
+        postal_code=re.sub(r"\D", "", codigo_postal or "") or None,
     )
+    if estado:
+        stats = storage.shipping_price_stats(state=estado, carrier=carrier)
+        return (f"✅ Precio de referencia guardado: {carrier or method_label(method)} a {estado}"
+                f"{' CP ' + codigo_postal if codigo_postal else ''} {_money(price)}. Referencia actual: {stats['n']} "
+                f"registro(s), promedio {_money(stats['avg'])}.")
     stats = storage.shipping_price_stats(phone=phone, method=method) if phone else \
         storage.shipping_price_stats(method=method, zone=zona) if zona else storage.shipping_price_stats(method=method)
     who = f" para {phone}" if phone else (f" en {zona}" if zona else "")

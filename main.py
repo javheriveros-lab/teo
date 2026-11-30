@@ -19,6 +19,7 @@ import conversation_review
 import belen_relay
 import staff_guide
 import delivery_learning
+import foreign_shipping
 import distributor_validation
 import enrollment_flow
 import network_commissions
@@ -1279,6 +1280,33 @@ LIST_PENDING_DISCOUNTS_TOOL = {
     },
 }
 
+SHIPPING_ADDRESS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "registrar_direccion_envio",
+        "description": (
+            "Guarda la dirección de paquetería de quien recibe el pedido. Úsala cuando el envío sea a OTRO ESTADO "
+            "(foráneo: va directo al cliente final, solo FedEx o Estafeta) o cuando el cliente dé su dirección completa. "
+            "Para un envío foráneo no hace falta la ubicación del clip: con esta dirección se cotiza."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "nombre_recibe": {"type": "string"},
+                "telefono_recibe": {"type": "string", "description": "10 dígitos."},
+                "calle_numero": {"type": "string"},
+                "colonia": {"type": "string"},
+                "codigo_postal": {"type": "string", "description": "5 dígitos."},
+                "municipio": {"type": "string"},
+                "estado": {"type": "string"},
+                "referencias": {"type": "string"},
+            },
+            "required": ["nombre_recibe", "telefono_recibe", "calle_numero", "colonia", "codigo_postal", "municipio",
+                         "estado"],
+        },
+    },
+}
+
 DELIVERY_PREFERENCE_TOOL = {
     "type": "function",
     "function": {
@@ -1695,6 +1723,7 @@ ALL_TOOLS = [
     CALIBRATION_TOOL,
     DELIVERY_NOTES_TOOL,
     DELIVERY_PREFERENCE_TOOL,
+    SHIPPING_ADDRESS_TOOL,
     CATALOG_IMAGE_TOOL,
     PRODUCT_IMAGE_TOOL,
     PRODUCT_DETAIL_TOOL,
@@ -1906,6 +1935,12 @@ async def _advance_share_course(sender_phone: str, resumen_avance: str = None) -
 
 def _format_order_location(order: dict) -> str:
     lat, lng = order.get("dest_lat"), order.get("dest_lng")
+    address = foreign_shipping.address_from_order(order)
+    if address:
+        head = ("🌎 ENVÍO FORÁNEO directo al cliente final por " + (order.get("shipping_choice") or "FedEx/Estafeta")
+                if order.get("is_foreign") else "Dirección de entrega")
+        extra = f"\nUbicación: https://www.google.com/maps?q={lat},{lng}" if lat is not None and lng is not None else ""
+        return f"{head}:\n{foreign_shipping.address_text(address)}{extra}"
     if lat is None or lng is None:
         return "(sin ubicación registrada)"
     lines = [f"Ubicación: https://www.google.com/maps?q={lat},{lng}"]
@@ -2300,28 +2335,35 @@ async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict
     breakdown_text = "\n".join(f"  - {p}: {w} kg" for p, w in breakdown) or "  (sin desglose disponible)"
     options = json.loads(order.get("shipping_options_json") or "[]")
     options_text = "\n".join(f"- {o['nombre']}: ${o['precio']} ({o['eta']})" for o in options) or "(sin opciones calculadas)"
-    maps_link = f"https://www.google.com/maps?q={order['dest_lat']},{order['dest_lng']}"
+    maps_link = (f"https://www.google.com/maps?q={order['dest_lat']},{order['dest_lng']}"
+                 if order.get("dest_lat") is not None and order.get("dest_lng") is not None else "(sin ubicación, ver dirección)")
+    foreign = foreign_shipping.is_foreign(order)
 
     billing = shipping.billable_weight_kg(order.get("total_weight_kg") or 0, order.get("product"))
     largo, ancho, alto = billing["caja_cm"]
 
     metro_line = ""
-    if order.get("dest_lat") is not None and order.get("dest_lng") is not None:
+    if not foreign and order.get("dest_lat") is not None and order.get("dest_lng") is not None:
         meetup = shipping.estimate_metro_meetup_point(order["dest_lat"], order["dest_lng"])
         metro_line = (
             f"Sugerencia de punto de encuentro en Metro (SOLO para ti, nunca se le menciona al cliente — "
             f"confirma tú la estación real más cercana a este punto): {meetup['maps_link']}\n\n"
         )
 
+    foreign_block = (
+        f"🌎 *ENVÍO FORÁNEO directo al cliente final* (no pasa por el distribuidor). Solo *FedEx* o *Estafeta*.\n"
+        f"{foreign_shipping.address_text(foreign_shipping.address_from_order(order))}\n\n" if foreign else "")
     summary = (
         f"📍 Nueva cotización de envío, pendiente de aprobación.\n"
         f"Cliente: {name or 'sin nombre'} ({order['phone']})\n"
         f"Producto: {order.get('product') or 'no especificado'}\n\n"
+        f"{foreign_block}"
         f"Peso por producto:\n{breakdown_text}\n"
         f"Peso real total: {billing['peso_real_kg']} kg\n"
         f"Caja estimada: {largo}×{ancho}×{alto} cm → peso volumétrico: {billing['peso_volumetrico_kg']} kg\n"
         f"Se cobra por peso {billing['se_cobra_por']} ({billing['peso_facturable_kg']} kg)\n"
-        f"Distancia calculada: {round(order.get('distance_km') or 0, 1)} km\n"
+        + (f"Distancia calculada: {round(order.get('distance_km'), 1)} km\n" if order.get("distance_km") is not None else "")
+        + f""
         f"Ubicación de destino: {maps_link}\n\n"
         f"{metro_line}"
         f"{_package_reference_block(order)}"
@@ -2351,9 +2393,11 @@ async def _handle_quote_location(
     real_weight_kg = shipping.estimate_product_weight_kg(order.get("product"))
     billing = shipping.billable_weight_kg(real_weight_kg, order.get("product"))
     distance_km = shipping.distance_from_origin_km(lat, lng)
-    options = shipping.calculate_shipping_options(distance_km, billing["peso_facturable_kg"])
+    foreign = foreign_shipping.is_foreign({**order, "distance_km": distance_km})
+    options = (foreign_shipping.options(billing["peso_facturable_kg"]) if foreign
+               else shipping.calculate_shipping_options(distance_km, billing["peso_facturable_kg"]))
 
-    if options and distance_km <= shipping.ZONE_DISTANCE_THRESHOLD_KM:
+    if options and not foreign and distance_km <= shipping.ZONE_DISTANCE_THRESHOLD_KM:
         # Opción de punto de encuentro en Metro, solo zona local/CDMX (tarifa oficial
         # confirmada por el negocio: $100 MXN). El punto exacto se calcula de forma oculta —
         # ver _forward_quote_to_approver — y nunca se le menciona al cliente.
@@ -2389,10 +2433,24 @@ async def _handle_quote_location(
         await send_whatsapp_message(http_client, sender_phone, reply)
         return
 
-    storage.mark_quote_pending_approval(order["id"])
+    if foreign:
+        storage.mark_order_foreign(order["id"])
+        if not storage.get_order(order["id"]).get("shipping_address_json"):
+            # Foráneo: va directo a quien recibe por paquetería; sin la dirección completa no se cotiza.
+            reply = "¡Gracias! Ya tengo tu ubicación 📍\n\n" + foreign_shipping.ADDRESS_REQUEST_TEXT
+            storage.log_message(sender_phone, "assistant", reply)
+            await send_whatsapp_message(http_client, sender_phone, reply)
+            return
 
-    updated_order = storage.get_order(order["id"])
+    await _send_quote_to_logistics(http_client, sender_phone, order["id"])
+
+
+async def _send_quote_to_logistics(http_client, sender_phone: str, order_id: int, notify_client: bool = True) -> str:
+    """Pasa la cotización a Armando y le avisa al cliente (con turno si Logística no está disponible)."""
+    storage.mark_quote_pending_approval(order_id)
+    updated_order = storage.get_order(order_id)
     await _forward_quote_to_approver(http_client, updated_order)
+    order = updated_order
 
     turn = team_hours.turn_if_unavailable(sender_phone, "logistica", "cotizacion", order["id"])
     if turn:
@@ -2401,8 +2459,64 @@ async def _handle_quote_location(
                  f"turno es el *#{turn}*.")
     else:
         reply = "¡Gracias! Ya tengo tu ubicación, dame un momento mientras calculo las opciones de envío."
-    storage.log_message(sender_phone, "assistant", reply)
-    await send_whatsapp_message(http_client, sender_phone, reply)
+    if order.get("shipping_address_json") and order.get("is_foreign"):
+        reply = reply.replace("Ya tengo tu ubicación", "Ya tengo tu dirección de envío")
+    if notify_client:
+        storage.log_message(sender_phone, "assistant", reply)
+        await send_whatsapp_message(http_client, sender_phone, reply)
+    return reply
+
+
+async def _register_shipping_address(http_client, sender_phone: str, **fields) -> str:
+    """Dirección completa de paquetería (quien recibe). Si es otro estado, el envío es foráneo: directo al
+    cliente final y solo por FedEx o Estafeta; con la dirección completa se pasa la cotización a Armando."""
+    order = storage.get_active_order(sender_phone)
+    if not order or order.get("kind") == "inscripcion":
+        return "ERROR: no hay un pedido en curso para registrar la dirección de envío."
+    if order.get("status") not in ("cotizando", "cotizacion_pendiente_aprobacion", "cotizado"):
+        return ("ERROR: todavía no toca el envío (primero se confirma el pago de sus productos). Dile que en cuanto se "
+                "confirme le pido su dirección; no la registres aún.")
+    address, missing, errors = foreign_shipping.validate_address(fields)
+    if missing or errors:
+        return ("ERROR: faltan datos para la paquetería: " + ", ".join(missing + errors)
+                + ". Pídeselos con amabilidad (todos en un solo mensaje) y vuelve a llamar la función.")
+    foreign = not foreign_shipping.is_local_state(address["estado"])
+    storage.set_foreign_address(order["id"], json.dumps(address, ensure_ascii=False), address["estado"],
+                                address["codigo_postal"], foreign)
+    logger.info("Dirección de envío %s guardada para la orden %s (%s).", "FORÁNEA" if foreign else "local",
+                order["id"], address["estado"])
+    if not foreign:
+        return ("OK: dirección guardada. Es envío local (CDMX/Edomex), sigue el flujo normal: si aún no mandó su "
+                "ubicación con el clip 📎 → Ubicación, pídesela para cotizar.")
+    order = storage.get_order(order["id"])
+    if order["status"] == "cotizacion_pendiente_aprobacion":
+        await delivery_learning.notify_team(
+            http_client, order["id"], "direccion_foranea", f"{address['codigo_postal']}:{address['calle_numero']}",
+            f"📦 Dirección de paquetería actualizada (envío FORÁNEO directo al cliente, solo FedEx/Estafeta)\n"
+            f"Cliente: {delivery_learning.customer_label(order)}\n{foreign_shipping.address_text(address)}")
+        return "OK: dirección actualizada y enviada a Logística; dile que en breve le llegan sus opciones de envío."
+    if order["status"] == "cotizado":
+        allowed = foreign_shipping.only_allowed(json.loads(order.get("shipping_options_json") or "[]"))
+        storage.set_shipping_options(order["id"], json.dumps(allowed, ensure_ascii=False))
+        return ("OK: dirección guardada. Su envío es foráneo directo a quien recibe; sus opciones válidas son solo: "
+                + ", ".join(f"{o['nombre']} (${o['precio']})" for o in allowed) + ".")
+    # status cotizando: se calcula con tarifa foránea (no hace falta la ubicación) y se manda a Armando
+    real_weight_kg = shipping.estimate_product_weight_kg(order.get("product"))
+    billing = shipping.billable_weight_kg(real_weight_kg, order.get("product"))
+    options = foreign_shipping.options(billing["peso_facturable_kg"])
+    storage.set_quote_calculation(order["id"], real_weight_kg, order.get("distance_km"), json.dumps(options))
+    if not options:
+        storage.mark_quote_pending_approval(order["id"])
+        await delivery_learning.notify_team(
+            http_client, order["id"], "cotizacion_manual", f"foraneo:{address['codigo_postal']}",
+            f"⚠️ Cotización FORÁNEA fuera de rango estándar (peso facturable {billing['peso_facturable_kg']} kg). "
+            f"Cliente {delivery_learning.customer_label(order)}, producto {order.get('product') or 'no especificado'}. "
+            f"Envío directo al cliente, solo FedEx/Estafeta. Necesita cotización manual.\n"
+            f"{foreign_shipping.address_text(address)}")
+        return "OK: el pedido es más grande de lo habitual; un asesor le cotiza el envío directamente. Díselo con calidez."
+    reply = await _send_quote_to_logistics(http_client, sender_phone, order["id"], notify_client=False)
+    return (f"OK: dirección foránea registrada y enviada a Logística para cotizar FedEx y Estafeta (envío directo a "
+            f"{address['nombre_recibe']}). Dile esto al cliente con tus palabras: \"{reply}\" No des precios todavía.")
 
 
 async def _notify_quote_resolution(http_client, order: dict, approved_by: str, action: str) -> None:
@@ -2493,7 +2607,20 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
         return "ERROR: no hay una cotización lista para elegir envío en este momento."
 
     options = json.loads(order.get("shipping_options_json") or "[]")
+    foreign = foreign_shipping.is_foreign(order)
+    if foreign:
+        options = foreign_shipping.only_allowed(options)
     chosen = next((o for o in options if o["nombre"].strip().lower() == (opcion or "").strip().lower()), None)
+    if foreign and not chosen:
+        carrier = foreign_shipping.carrier_of(opcion)
+        same = [o for o in options if foreign_shipping.carrier_of(o["nombre"]) == carrier] if carrier else []
+        if len(same) == 1:
+            chosen = same[0]
+        elif same:
+            return ("OK: eligió " + carrier + " pero falta la modalidad. Pregúntale cuál prefiere: "
+                    + ", ".join(f"{o['nombre']} (${o['precio']}, {o['eta']})" for o in same) + ".")
+        else:
+            return foreign_shipping.redirect_text(opcion or "otra opción", options)
     requested_method = delivery_learning.classify_method(opcion)
     if not chosen and requested_method in ("metro", "uber", "recoger_cedis"):
         same = [o for o in options if delivery_learning.classify_method(o["nombre"]) == requested_method]
@@ -2523,6 +2650,11 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
 
     storage.set_shipping_choice(order["id"], chosen["nombre"], chosen["precio"], chosen["eta"])
     storage.set_shipping_request(order["id"], None, None)
+    _products = _parse_money(order.get("amount_expected"))
+    _shipping = _parse_money(chosen["precio"])
+    storage.set_order_totals(
+        order["id"], foreign_shipping.carrier_of(chosen["nombre"]), _products, _shipping,
+        (_products or 0) + (_shipping or 0) if not order.get("products_paid_at") and _products is not None else _shipping)
     logger.info(
         "Cliente %s eligió envío '%s' ($%s) para la orden %s.",
         sender_phone, chosen["nombre"], chosen["precio"], order["id"],
@@ -2554,6 +2686,10 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
         total_text = f"${product_amount + shipping_amount:,.0f}"
     else:
         total_text = f"tu producto más ${chosen['precio']} de envío"
+    if foreign:
+        receiver = foreign_shipping.address_from_order(order).get("nombre_recibe") or "quien recibe"
+        total_text += (f" (productos ${product_amount:,.0f} + envío foráneo ${shipping_amount:,.0f} por "
+                       f"{chosen['nombre']}, directo a {receiver})" if product_amount is not None else "")
 
     return (
         f"OK: envío '{chosen['nombre']}' elegido, entrega estimada {chosen['eta']}. Copia este texto EXACTO "
@@ -2987,6 +3123,9 @@ REGISTER_SHIPPING_PRICE_TOOL = {
                 "precio": {"type": "number"},
                 "telefono_cliente": {"type": "string", "description": "Solo dígitos, si es de un cliente/distribuidor."},
                 "zona": {"type": "string", "description": "Zona, colonia, alcaldía o estación."},
+                "paqueteria": {"type": "string", "description": "FedEx o Estafeta (y modalidad), si aplica."},
+                "estado": {"type": "string", "description": "Estado destino (envíos foráneos)."},
+                "codigo_postal": {"type": "string"},
                 "distancia_km": {"type": "number"},
                 "notas": {"type": "string"},
             },
@@ -4676,6 +4815,8 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
         return await _start_quote(sender_phone, http_client=http_client, **args)
     if name == "elegir_envio":
         return await _choose_shipping(sender_phone, http_client=http_client, **args)
+    if name == "registrar_direccion_envio":
+        return await _register_shipping_address(http_client, sender_phone, **args)
     if name == "registrar_preferencia_entrega":
         return await delivery_learning.register_preference(sender_phone, **args)
     if name == "agregar_referencia_envio":
@@ -5238,6 +5379,13 @@ def _customer_stage_note(sender_phone: str):
                      f"Si pregunta, dile con calidez que el equipo lo atiende {team_hours.resume_text(ticket['area'])} "
                      f"y que no necesita volver a mandar nada.")
     notes.extend(n for n in enrollment_flow.stage_notes(sender_phone) if n)
+    if order and order.get("is_foreign") and order.get("status") == "cotizando" and not order.get("shipping_address_json"):
+        notes.append("ENVÍO FORÁNEO: va directo a quien recibe por paquetería (solo FedEx o Estafeta). Pídele nombre y "
+                     "teléfono de quien recibe, calle y número, colonia, código postal, municipio, estado y referencias, "
+                     "y guárdalos con `registrar_direccion_envio`.")
+    elif order and foreign_shipping.is_foreign(order) and order.get("status") == "cotizado":
+        notes.append("ENVÍO FORÁNEO directo al cliente final: solo FedEx o Estafeta. Si pide otra mensajería, Uber, Metro "
+                     "o recoger, llama `elegir_envio` con lo que pidió y el sistema lo encamina a FedEx/Estafeta.")
     delivery_note = delivery_learning.stage_note(sender_phone, order)
     if delivery_note:
         notes.append(delivery_note)

@@ -12,7 +12,6 @@ PUBLIC_PRICES = {
     "bisxantone": 545,                 # presentación estándar 1/2 litro
     "bisxantone pet": 1082,
     "bisxantone cristal": 1231,
-    "bisxantone coffee latte": 882,
     "sheyck clorofila": 391,
     "sheyck clorofila max": 500,
     "cardio slim": 560,
@@ -21,8 +20,15 @@ PUBLIC_PRICES = {
     "hecen mangosteen": 1327,
     "mangosteen": 1327,
     "renover shot": 364,
+    "muestra de bisxantone": 77,       # muestras de 60 ml
+    "muestra de sheyck clorofila": 51,
+    "muestra de cardio slim": 70,
+    "muestra de mangosteen": 110,
+    "biotic": 885,
     "colon light": 523,
+    "colon ligth": 523,                # así viene escrito en la lista oficial
     "control one": 618,
+    "energy max": 555,
     "control fast": 429,
     "fiber tabs": 523,
     "memory kids": 551,
@@ -41,16 +47,22 @@ PUBLIC_PRICES = {
     "shape maker cafe": 713,
     "energy gel": 291,
     "magic gel": 313,
-    "redu line": 358,
     "redu gel": 289,
 }
 _PRICES = {_normalize(k): v for k, v in PUBLIC_PRICES.items()}
 _COMBOS = {_normalize(k): v for k, v in COMBO_PRODUCTS.items()}
 
 
+# Productos que ya no vienen en la Lista de Precios Público 2026: sin precio (TEO ofrece confirmarlo con un asesor),
+# para que "Bisxantone Coffee Latte" no se cotice como Bisxantone normal.
+NOT_IN_PRICE_LIST = ("coffee latte", "redu line")
+
+
 def _single_price(name: str):
     """Precio de un producto suelto: coincidencia exacta o la clave más larga contenida."""
     norm = _normalize(name)
+    if any(_normalize(excluded) in norm for excluded in NOT_IN_PRICE_LIST):
+        return None
     if norm in _PRICES:
         return _PRICES[norm]
     matches = [key for key in _PRICES if key and key in norm]
@@ -59,7 +71,7 @@ def _single_price(name: str):
 
 def quote_public_price(product_or_combo: str):
     """(total, [(producto, precio)]) del precio público, o None si algún componente no tiene
-    precio en la lista (ej. Energy Max) o el nombre no se reconoce."""
+    precio en la Lista de Precios Público 2026 o el nombre no se reconoce."""
     norm = _normalize(product_or_combo or "")
     if not norm:
         return None

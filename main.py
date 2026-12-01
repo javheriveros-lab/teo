@@ -8,6 +8,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, Request
@@ -577,20 +578,22 @@ tres productos, aunque aparezcan en un combo del catálogo pensado para adultos 
 Protocolo Reconstrucción Articular, Combo Hipertrofia): en esos casos, aclara la restricción y ofrece conectar \
 con un asesor humano para adaptar el protocolo a un menor.
 
-PRECIOS PÚBLICO (fuente: Lista de Precios Público de I'AM; usa esta lista si el cliente pregunta cuánto \
+PRECIOS PÚBLICO (fuente: Lista de Precios Público 2026 de I'AM; usa esta lista si el cliente pregunta cuánto \
 cuesta un producto o un combo completo; para cotizar un combo, suma el precio de cada producto que lo compone \
 usando la presentación estándar indicada abajo):
 - Breathe Strong: $235
 - Bisxantone (presentación estándar, 1/2 litro): $545 — otras presentaciones a precio distinto si el cliente \
-busca algo específico: PET $1,082, Cristal $1,231, Coffee Latte $882 (sabor café, dosis no documentada).
+busca algo específico: PET $1,082, Cristal $1,231.
 - Sheyck Clorofila (presentación estándar, líquida): $391 — versión "Max" (más concentrada): $500.
 - Cardio Slim: $560
 - Dulce Vida: $322
 - Je Suis La Vie: $1,364
 - Hecen Mangosteen: $1,327
 - Renover Shot: $364
+- Biotic: $885
 - Colon Light: $523
 - Control One: $618
+- Energy Max: $555
 - Control Fast: $429
 - Fiber Tabs: $523
 - Memory Kids: $551
@@ -606,12 +609,15 @@ busca algo específico: PET $1,082, Cristal $1,231, Coffee Latte $882 (sabor caf
 - Shape Maker Café: $713
 - Energy Gel: $291
 - Magic Gel: $313
-- Redu Line: $358
 - Redu Gel: $289
-- Tamaños de prueba (60 ml, para quien quiere probar antes de comprar el tamaño completo): Bisxantone $58, \
-Sheyck Clorofila $42, Cardio Slim $49, Mangosteen $85 — menciónalos solo si el cliente pregunta por opciones \
+- Muestras de 60 ml (para quien quiere probar antes de comprar el tamaño completo): Bisxantone $77, \
+Sheyck Clorofila $51, Cardio Slim $70, Mangosteen $110 — menciónalas solo si el cliente pregunta por opciones \
 más económicas para probar.
+- Bisxantone Coffee Latte y Redu Line NO vienen en la lista 2026: si preguntan por ellos, no des precio; ofrece \
+confirmar disponibilidad y precio con un asesor.
 - No inventes precios de productos que no estén en esta lista.
+- Si el cliente pide la lista de precios completa o una imagen con los precios, usa `mostrar_lista_precios` EN ESE \
+MISMO turno (manda la imagen oficial 2026).
 
 CONOCIMIENTO CLAVE DE PRODUCTO:
 - Mangosteen (Hecen Mangosteen) es el producto insignia de I'AM en soporte de resiliencia celular. Sobre su \
@@ -623,9 +629,7 @@ antioxidantes, resiliencia, o cuando pregunten por respaldo científico).
 - Biotic es la incorporación más reciente al catálogo: un probiótico de 8 cepas (incluye \
 Lactobacillus y Bifidobacterium) más raíz de achicoria, con cápsula de liberación retardada. \
 Menciónalo cuando el tema sea salud digestiva, sistema inmune, inflamación, o el eje \
-intestino-cerebro (salud mental/estado de ánimo vía microbiota). No tiene precio público \
-confirmado todavía: si preguntan cuánto cuesta, ofrece conectar con un asesor para confirmarlo, \
-nunca inventes una cifra.
+intestino-cerebro (salud mental/estado de ánimo vía microbiota). Precio público: $885.
 
 REGLAS DE SEGURIDAD Y RESPONSABILIDAD (INNEGOCIABLES):
 - No diagnostiques enfermedades, no prometas curas ni sustituyas una consulta médica.
@@ -1550,6 +1554,19 @@ CATALOG_IMAGE_TOOL = {
     },
 }
 
+PRICE_LIST_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "mostrar_lista_precios",
+        "description": (
+            "Envía la imagen oficial de la Lista de Precios Público 2026 de I'AM (todos los productos con su precio). "
+            "Úsala cuando el cliente pida la lista de precios completa, un catálogo con precios o una imagen con "
+            "los precios. Para el precio de un solo producto o combo, contesta en texto."
+        ),
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
 PRODUCT_IMAGE_TOOL = {
     "type": "function",
     "function": {
@@ -1742,6 +1759,7 @@ ALL_TOOLS = [
     DELIVERY_PREFERENCE_TOOL,
     SHIPPING_ADDRESS_TOOL,
     CATALOG_IMAGE_TOOL,
+    PRICE_LIST_TOOL,
     PRODUCT_IMAGE_TOOL,
     PRODUCT_DETAIL_TOOL,
     HABITS_TOOL,
@@ -4986,6 +5004,8 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
         return await enrollment_flow.register_applicant_data(http_client, sender_phone, **args)
     if name == "mostrar_catalogo_visual":
         return await _send_catalog_infographic(http_client, sender_phone, **args)
+    if name == "mostrar_lista_precios":
+        return await _send_price_list(http_client, sender_phone)
     if name == "mostrar_imagen_producto":
         return await _send_product_image(http_client, sender_phone, **args)
     if name == "obtener_detalle_producto":
@@ -5278,6 +5298,24 @@ async def _get_habits_for_customer(**_ignored) -> str:
         "OK: hábitos publicados por el equipo de I'AM (comparte el enlace del video tal cual, sin "
         "modificarlo, y elige el que mejor encaje con lo que el cliente te ha contado):\n" + "\n".join(lines)
     )
+
+
+PRICE_LIST_IMAGE = Path(__file__).parent / "product_images" / "lista_precios_2026.png"
+
+
+async def _send_price_list(http_client: httpx.AsyncClient, sender_phone: str, **_ignored) -> str:
+    """Imagen oficial de la Lista de Precios Público 2026."""
+    try:
+        image_bytes = PRICE_LIST_IMAGE.read_bytes()
+    except OSError:
+        logger.exception("No se encontró la imagen de la lista de precios (%s).", PRICE_LIST_IMAGE)
+        return "ERROR: no tengo la imagen de la lista de precios ahora; dale los precios que pida en texto."
+    sent = await _upload_and_send_image(http_client, sender_phone, image_bytes, "lista_precios_2026.png",
+                                        "image/png", "📋 Lista de Precios Público 2026 — I'AM")
+    if not sent:
+        return "ERROR: no se pudo enviar la imagen; dale los precios que pida en texto."
+    return ("OK: ya se le envió la imagen de la Lista de Precios Público 2026. Dile en una línea que ahí están todos "
+            "los precios y pregúntale qué producto o combo le interesa; no repitas la lista en texto.")
 
 
 async def _send_product_image(http_client: httpx.AsyncClient, sender_phone: str, producto: str = None, **_ignored) -> str:

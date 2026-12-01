@@ -7,6 +7,7 @@ automático del envío no cambia). Nada de esto interfiere con el flujo del clie
 """
 import logging
 
+import client_ref
 import storage
 from product_images import _normalize
 from shipping import COMBO_PRODUCTS
@@ -51,12 +52,11 @@ def should_ask(order: dict) -> bool:
 
 def request_text(order: dict) -> str:
     key = combo_key(order.get("product"))
-    customer = storage.get_customer(order["phone"]) or {}
-    who = f"{customer['name']} ({order['phone']})" if customer.get("name") else order["phone"]
+    who = client_ref.label(order)
     return (
         f"📦 *Entrenamiento de paquetes*\nPara el pedido de {who} — {order.get('product')}: cuando lo empaques, "
         f"mándame las medidas de la caja (largo×ancho×alto en cm), el peso (kg) y el costo aproximado del envío. "
-        f"Ej.: \"30x20x15, 3.2 kg, $180\".\nLlevo {storage.count_package_profiles(key)}/{MAX_SAMPLES} registros de "
+        f"EJEMPLO: \"30x20x15, 3.2 kg, $180\".\nLlevo {storage.count_package_profiles(key)}/{MAX_SAMPLES} registros de "
         f"{_label(key)}. ¡Con esto cotizamos cada vez más preciso! 🙌"
     )
 
@@ -104,7 +104,7 @@ async def register(http, telefono_cliente: str = None, producto: str = None, lar
     key = combo_key(product)
     if not key:
         return ("ERROR: no identifico de qué combo o protocolo es este paquete; pregúntale a Armando el combo o el "
-                "teléfono del cliente.")
+                "número de pedido.")
     storage.save_package_profile((order or {}).get("id") if order and combo_key(order.get("product")) == key else None,
                                  product, key, *dims, weight, cost, paqueteria, notas, recorded_by)
     n = storage.count_package_profiles(key)

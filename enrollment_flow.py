@@ -19,6 +19,8 @@ import re
 import httpx
 
 import pricing
+import client_ref
+import memory
 import storage
 import team_hours
 
@@ -201,28 +203,30 @@ def control_line(order: dict) -> str:
 
 def _review_package(enrollment: dict) -> str:
     approver = enrollment.get("payment_approved_by") or ""
-    approver_text = f"Control (número terminado en {approver[-4:]})" if approver else "Control"
+    approver_name = memory.staff_name(approver) if approver else None
+    approver_text = f"Control ({approver_name})" if approver_name else "Control"
     if enrollment.get("origin") == "patrocinador":
         sponsor = (f"{enrollment.get('sponsor_name') or 'sin nombre'} · ID de empresario "
-                   f"{enrollment.get('sponsor_distributor_number') or 'sin ID'} · tel. {enrollment.get('sponsor_phone')}")
+                   f"{enrollment.get('sponsor_distributor_number') or 'sin ID'}")
     elif enrollment.get("sponsor_distributor_number"):
         known = (f"{enrollment.get('sponsor_name') or 'sin nombre'} · tel. {enrollment['sponsor_phone']}"
                  if enrollment.get("sponsor_phone") else "⚠️ ese ID no está registrado en TEO, confírmalo")
         sponsor = f"ID de empresario {enrollment['sponsor_distributor_number']} (lo dio el aspirante) · {known}"
     else:
         sponsor = "Inscripción directa (sin patrocinador)"
+    _who = enrollment.get("full_name") or "el aspirante"
     return (
         f"🪪 *Alta de nuevo socio — revisión de identidad*\n"
-        f"Aspirante: {enrollment.get('full_name') or 'sin nombre'} ({enrollment['phone']})\n"
+        f"Aspirante: {enrollment.get('full_name') or 'sin nombre'}\n"
         f"Dirección: {enrollment.get('address') or 'no la dio'}\n"
         f"Patrocinador: {sponsor}\n"
         f"Pago de {_money(_offer()['fee'])}: ✅ confirmado por {approver_text}\n\n"
         f"Revisa que la INE sea legible, que la selfie muestre a la misma persona sosteniéndola y que los datos "
         f"coincidan (si ves un intento de estafa, recházala). Responde:\n"
-        f"• \"aprobar {enrollment['phone']}, ID <ID de empresario que le asignó I'AM>, <%> de descuento\" "
-        f"(normalmente {_offer()['discount_pct']}%) para activarlo con Combo Detox + entrenamiento\n"
-        f"• \"pedir fotos {enrollment['phone']}: <motivo>\" si no se ven bien\n"
-        f"• \"rechazar {enrollment['phone']}: <motivo>\" si no procede"
+        f"• Aprobar, con el ID de empresario que le asignó I'AM y su % (normalmente {_offer()['discount_pct']}%), para "
+        f"activarlo con Combo Detox + entrenamiento. EJEMPLO: \"aprobar {_who}, ID IAM-123, {_offer()['discount_pct']}%\"\n"
+        f"• Pedir nuevas fotos si no se ven bien. EJEMPLO: \"pedir fotos {_who}: la INE sale borrosa\"\n"
+        f"• Rechazar si no procede. EJEMPLO: \"rechazar {_who}: los datos no coinciden\""
     )
 
 
@@ -683,5 +687,5 @@ def pending_reviews_text() -> str:
     if not pending:
         return ""
     return "ALTAS DE SOCIO EN REVISIÓN DE IDENTIDAD: " + "; ".join(
-        f"{e.get('full_name') or 'sin nombre'} ({e['phone']}), patrocinador "
+        f"{e.get('full_name') or 'sin nombre'}, patrocinador "
         f"{e.get('sponsor_name') or e.get('sponsor_distributor_number') or 'directo'}" for e in pending)

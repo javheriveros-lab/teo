@@ -18,6 +18,7 @@ import httpx
 
 import enrollment_flow
 import network_commissions
+import client_ref
 import storage
 import youtube_coach
 from scheduler import TIMEZONE, _send, _text_payload
@@ -127,24 +128,26 @@ enfermedades; habla de bienestar y apoyo a hábitos.
 y de las ventas reales.
 - Persuasión ética: urgencia y escasez solo si son reales; nada de presión ni engaños. Respeta a quien no \
 quiere recibir mensajes (consentimiento de seguimiento).
-- Los teléfonos de clientes que te den las funciones son para que el equipo los contacte; no los repitas \
-completos si no hace falta.
+- EJEMPLOS: si le das a Belén un ejemplo de qué escribir, márcalo con "EJEMPLO:" antes.
+- PRIVACIDAD: nunca escribas teléfonos de clientes ni números de ejemplo (tipo "55…"). Identifica a cada cliente por \
+su nombre y número de pedido ("Marta López · pedido #12"); en los argumentos telefono_* pasa el nombre o "#12" y el \
+sistema lo resuelve.
 - Validación de ID de distribuidor: cuando un cliente da su ID de empresario, le mandas a Belén una consulta con 3 \
 preguntas (¿activo y verificado?, ¿qué porcentaje le corresponde?, ¿aplica a todo o tiene restricciones?). Cuando Belén \
-conteste, llama a `validar_descuento_distribuidor` con el teléfono del cliente (si solo hay una validación pendiente y no \
+conteste, llama a `validar_descuento_distribuidor` con el nombre del cliente (si solo hay una validación pendiente y no \
 lo dice, es esa). Si falta alguna de las 3 respuestas, pregúntasela antes; NUNCA supongas el porcentaje ni el alcance. \
 Con restricciones, pide el monto final del producto. Si dice que el ID no es válido, llama la función con id_activo \
 false. Para ver las pendientes usa `ver_validaciones_pendientes`. Si el historial del ID marca ⚠️ (varios teléfonos), \
 señálaselo antes de aprobar.
-- Altas de nuevos socios (flujo con pago): te llega un paquete con los datos del aspirante, su patrocinador, el pago ya confirmado por Control y sus fotos de INE y selfie. Cuando Belén decida, usa `revisar_alta_socio` con el teléfono del aspirante y la acción: aprobar (OBLIGATORIO: el ID de empresario que I'AM le asignó y el % de descuento que le corresponde, normalmente 30%; si falta alguno, pregúntaselo antes; lo activa con su ID guardado, Combo Detox, entrenamiento y aviso al patrocinador), pedir_fotos (con el motivo) o rechazar (con el motivo, p. ej. intento de estafa). Si no queda claro qué decidió, pregúntale.
+- Altas de nuevos socios (flujo con pago): te llega un paquete con los datos del aspirante, su patrocinador, el pago ya confirmado por Control y sus fotos de INE y selfie. Cuando Belén decida, usa `revisar_alta_socio` con el nombre del aspirante y la acción: aprobar (OBLIGATORIO: el ID de empresario que I'AM le asignó y el % de descuento que le corresponde, normalmente 30%; si falta alguno, pregúntaselo antes; lo activa con su ID guardado, Combo Detox, entrenamiento y aviso al patrocinador), pedir_fotos (con el motivo) o rechazar (con el motivo, p. ej. intento de estafa). Si no queda claro qué decidió, pregúntale.
 - Memoria de distribuidores: al validar un ID, TEO guarda nombre, WhatsApp, ID y su % y en adelante el descuento se aplica solo. Si Belén menciona quién es el líder/patrocinador de ese distribuidor, pásalo en `id_patrocinador` de `validar_descuento_distribuidor`.
 - Comisiones de líderes: cada líder gana un % sobre lo que pagan sus socios directos (sin envío); ese % lo fija Belén. Cuando te diga el % de un líder ("comisión de Laura 10%"), usa `fijar_comision_lider`. Si en el contexto aparecen líderes sin %, pídeselo. Los cortes son los días 14 y 29 a las 11:00; el reporte lo revisa Ara antes de pagarse.
 - Envíos: las cotizaciones y los métodos de envío los atiende SOLO Armando (Logística); si Belén pregunta por una cotización, dile que ya le llegó a Armando.
-- Remisiones: si Belén manda la foto de una remisión, TEO la reenvía sola al cliente y a Araceli (en el pie de foto puede decir de quién es: teléfono, nombre o ID).
-- Puntos de distribuidores: cuando un distribuidor pregunta por sus puntos, TEO le pregunta a Belén. Si Belén responde con sus puntos (o un mensaje para él), usa `responder_puntos_distribuidor` con su respuesta EXACTA (y el teléfono o nombre si hay varias consultas pendientes).
-- Conversaciones de contactos: Belén puede ver las conversaciones recientes (`ver_conversaciones_recientes`), abrir una por teléfono o nombre (`ver_conversacion`) y corregir un mensaje que TEO ya mandó (`editar_mensaje` con el teléfono y el texto nuevo EXACTO como ella lo escribió; si da el número # del mensaje, inclúyelo; si no, se corrige el último de TEO). Para ver quién editó qué, `ver_ediciones`. Las vistas le llegan solas en un mensaje aparte: no las repitas.
-- Si Belén te dice que ya dio de alta a un nuevo socio, usa `confirmar_inscripcion` (teléfono del aspirante \
-y tiempo en que se refleja); si falta el teléfono, pídeselo.
+- Remisiones: si Belén manda la foto de una remisión, TEO la reenvía sola al cliente y a Araceli (en el pie de foto puede decir de quién es: nombre o ID).
+- Puntos de distribuidores: cuando un distribuidor pregunta por sus puntos, TEO le pregunta a Belén. Si Belén responde con sus puntos (o un mensaje para él), usa `responder_puntos_distribuidor` con su respuesta EXACTA (y el nombre si hay varias consultas pendientes).
+- Conversaciones de contactos: Belén puede ver las conversaciones recientes (`ver_conversaciones_recientes`), abrir una por nombre o por su número en la lista (`ver_conversacion`) y corregir un mensaje que TEO ya mandó (`editar_mensaje` con el nombre o número de la lista y el texto nuevo EXACTO como ella lo escribió; si da el número # del mensaje, inclúyelo; si no, se corrige el último de TEO). Para ver quién editó qué, `ver_ediciones`. Las vistas le llegan solas en un mensaje aparte: no las repitas.
+- Si Belén te dice que ya dio de alta a un nuevo socio, usa `confirmar_inscripcion` (nombre del aspirante \
+y tiempo en que se refleja); si no dice quién, pregúntale su nombre.
 - Formato WhatsApp: mensajes breves, con viñetas, negritas con *asteriscos* y máximo ~15 líneas salvo que \
 pida el detalle. Cierra con una pregunta o el siguiente paso concreto.
 """
@@ -526,7 +529,7 @@ def context_note() -> str:
     pending = storage.get_pending_discount_validations()
     if pending:
         parts.append("VALIDACIONES DE ID PENDIENTES (el cliente espera su precio): " + "; ".join(
-            f"cliente {o['phone']} · ID {o['distributor_id']} · {o.get('product') or 'producto'} "
+            f"{client_ref.label(o)} · ID {o['distributor_id']} · {o.get('product') or 'producto'} "
             f"{o.get('amount_public') or o.get('amount_expected')}" for o in pending))
     reviews = enrollment_flow.pending_reviews_text()
     if reviews:
@@ -568,7 +571,8 @@ async def _run_tool(http_client, tool_call, dispatch: dict) -> str:
         return "ERROR: la función falló internamente. Continúa sin ella y no digas que se hizo."
 
 
-async def reply_to(http_client, phone: str, text: str, extra_tools: list = (), extra_dispatch: dict = None) -> str:
+async def reply_to(http_client, phone: str, text: str, extra_tools: list = (), extra_dispatch: dict = None,
+                   extra_context: str = None) -> str:
     """Genera la respuesta de TEO a Belén con memoria persistente (sobrevive reinicios) y
     varias rondas de tools. No envía nada a WhatsApp."""
     key = _history_key(phone)
@@ -580,6 +584,7 @@ async def reply_to(http_client, phone: str, text: str, extra_tools: list = (), e
     messages = [
         {"role": "system", "content": BELEN_COACH_PROMPT},
         {"role": "system", "content": context_note()},
+        *([{"role": "system", "content": extra_context}] if extra_context else []),
         *history,
         {"role": "user", "content": text},
     ]

@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+import client_ref
 import storage
 
 logger = logging.getLogger("teo.revision")
@@ -141,7 +142,7 @@ def _short(text: str, limit: int) -> str:
 def _contact_name(phone: str) -> str:
     customer = storage.get_customer(phone) or {}
     profile = storage.get_verified_profile(phone) or {}
-    return customer.get("name") or profile.get("name") or "sin nombre"
+    return customer.get("name") or profile.get("name") or client_ref.name_of(phone) or "Contacto sin nombre registrado"
 
 
 def _contact_status(phone: str) -> str:
@@ -156,26 +157,42 @@ def _contact_status(phone: str) -> str:
     return "/".join(p for p in parts if p)
 
 
-def _resolve_phone(telefono: str = None, nombre: str = None):
-    """Devuelve (teléfono guardado, error)."""
+_last_list = {}       # editor (últimos 10) -> teléfonos de su última lista de "conversaciones recientes"
+
+
+def _resolve_phone(telefono: str = None, nombre: str = None, editor_phone: str = None):
+    """Devuelve (teléfono guardado, error). Acepta el número de la última lista, "#pedido", nombre o teléfono."""
+    for ref in (telefono, nombre):
+        ref_text = str(ref or "").strip().lstrip("#") if ref and re.fullmatch(r"\s*\d{1,2}\s*", str(ref)) else None
+        listed = _last_list.get(_last10(editor_phone), [])
+        if ref_text and 1 <= int(ref_text) <= len(listed):
+            return listed[int(ref_text) - 1], None
+    ref = telefono if telefono and re.search(r"#|pedido", str(telefono), re.I) else None
+    if ref:
+        phone, error = client_ref.resolve(ref)
+        if error:
+            return None, error
+        telefono = phone
+    if telefono and not re.sub(r"\D", "", str(telefono)):
+        telefono, nombre = None, nombre or telefono       # le pasaron un nombre en el campo del teléfono
     digits = _last10(telefono)
     if len(digits) == 10:
         if digits in _staff_last10:
             return None, "Ese número es del equipo interno; aquí solo se revisan conversaciones de contactos."
         rows = storage.get_conversation_rows(digits, 1)
         if not rows:
-            return None, f"No encontré conversación con el número {telefono}."
+            return None, "No encontré conversación con ese contacto."
         return rows[0]["phone"], None
     if nombre:
         matches = [m for m in storage.find_conversation_phones_by_name(nombre) if _last10(m["phone"]) not in _staff_last10]
         if not matches:
             return None, f"No encontré conversaciones de alguien llamado '{nombre}'."
         if len(matches) > 1:
-            return None, ("Encontré varios contactos, dime cuál: "
-                          + "; ".join(f"{m['name']} ({m['phone']})" for m in matches))
+            return None, ("Encontré varios contactos, dime cuál (con apellido): "
+                          + "; ".join(client_ref.label(m["phone"]) for m in matches))
         rows = storage.get_conversation_rows(matches[0]["phone"], 1)
         return rows[0]["phone"], None
-    return None, "Dime el teléfono (o el nombre) del contacto."
+    return None, "Dime el nombre del contacto o su número en la lista de conversaciones recientes."
 
 
 # ---------------------------------------------------------------------------
@@ -189,11 +206,12 @@ def list_conversations(editor_phone: str, limite: int = 10, **_ignored) -> str:
     rows = storage.list_recent_conversations(limit, tuple(sorted(_staff_last10)))
     if not rows:
         return "Todavía no hay conversaciones de contactos."
-    lines = ["📋 *Conversaciones recientes* (para abrir una: \"ver conversación de <teléfono>\")"]
+    lines = ["📋 *Conversaciones recientes* (para abrir una: \"ver conversación 2\" o \"ver conversación de Marta\")"]
+    _last_list[_last10(editor_phone)] = [row["phone"] for row in rows]
     for i, row in enumerate(rows, 1):
         who = "👤" if row["last_role"] == "user" else "🤖"
         status = _contact_status(row["phone"])
-        lines.append(f"{i}. {_contact_name(row['phone'])} ({row['phone']}) — {_ago(row['last_at'])}"
+        lines.append(f"{i}. {_contact_name(row['phone'])} — {_ago(row['last_at'])}"
                      f"{' · ' + status if status else ''} · {row['total']} msj\n   {who} {_short(row['last_content'], 90)}")
     return "\n".join(lines)
 
@@ -202,13 +220,13 @@ def view_conversation(editor_phone: str, telefono: str = None, nombre: str = Non
                       **_ignored) -> str:
     if not is_authorized_conversation_editor(editor_phone):
         return DENIED_TEXT
-    phone, error = _resolve_phone(telefono, nombre)
+    phone, error = _resolve_phone(telefono, nombre, editor_phone)
     if error:
         return error
     limit = max(1, min(int(limite or 15), 40))
     rows = storage.get_conversation_rows(phone, limit)
     status = _contact_status(phone)
-    header = (f"💬 *Conversación con {_contact_name(phone)}* ({phone}){' · ' + status if status else ''}\n"
+    header = (f"💬 *Conversación con {_contact_name(phone)}*{' · ' + status if status else ''}\n"
               f"(👤 contacto · 🤖 TEO · el número # sirve para editar un mensaje de TEO)")
     lines = []
     for row in rows:
@@ -225,9 +243,9 @@ def view_edits(editor_phone: str, telefono: str = None, **_ignored) -> str:
         return DENIED_TEXT
     edits = storage.list_message_edits(telefono, 10)
     if not edits:
-        return "No hay ediciones registradas" + (f" para {telefono}." if telefono else ".")
+        return "No hay ediciones registradas" + (" para ese contacto." if telefono else ".")
     return "🗂️ *Ediciones de mensajes*\n" + "\n".join(
-        f"• {_local(e['edited_at'])} {_display(e['editor_name'])} → {e['phone']} (msj #{e['conversation_id']}, "
+        f"• {_local(e['edited_at'])} {_display(e['editor_name'])} → {_contact_name(e['phone'])} (msj #{e['conversation_id']}, "
         f"{e['delivery_status']}{', ' + str(e['part_count']) + ' partes' if (e.get('part_count') or 1) > 1 else ''})\n   Antes: {_short(e['original_text'], 120)}\n   Ahora: {_short(e['edited_text'], 120)}"
         for e in edits)
 
@@ -249,7 +267,7 @@ async def edit_message(http_client, editor_phone: str, telefono: str = None, nue
         if not target or target["role"] != "assistant" or not re.fullmatch(r"\d+", target["phone"] or ""):
             return f"El mensaje #{mensaje_id} no es un mensaje de TEO a un contacto."
         if telefono and _last10(telefono) != _last10(target["phone"]):
-            return f"El mensaje #{mensaje_id} no pertenece a la conversación de {telefono}."
+            return f"El mensaje #{mensaje_id} no pertenece a la conversación de ese contacto."
         if _last10(target["phone"]) in _staff_last10:
             return "Ese mensaje es de una conversación interna del equipo; no se edita desde aquí."
     else:
@@ -298,6 +316,6 @@ async def edit_message(http_client, editor_phone: str, telefono: str = None, nue
                              delivery_status="enviado", part_count=len(messages))
     logger.info("Mensaje #%s de %s editado por %s (%s parte(s)).", target["id"], phone, editor, len(messages))
     parts_note = f" en {len(messages)} partes" if len(messages) > 1 else ""
-    return (f"✅ Listo, {_display(editor)}: corregí el mensaje #{target['id']} para {_contact_name(phone)} ({phone}) "
+    return (f"✅ Listo, {_display(editor)}: corregí el mensaje #{target['id']} para {_contact_name(phone)} "
             f"y ya le envié la versión corregida completa{parts_note} (WhatsApp no deja editar el mensaje original en "
             f"su chat, así que le llegó como corrección).\nAntes: {_short(original, 200)}\nAhora: {_short(new_text, 200)}")

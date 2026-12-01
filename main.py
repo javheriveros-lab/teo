@@ -15,6 +15,8 @@ from fastapi.responses import PlainTextResponse
 from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
 import access_control
+import client_ref
+import memory
 import conversation_review
 import belen_relay
 import staff_guide
@@ -816,28 +818,41 @@ y natural.
 """
 # Cifras de la membresía desde pricing.py (nunca escritas a mano en el prompt).
 SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{OFERTA_INSCRIPCION}", enrollment_flow.offer_summary())
+EXAMPLES_RULE = ("FORMATO DE EJEMPLOS: si das un ejemplo de lo que la persona puede escribir o hacer, márcalo siempre con \"EJEMPLO:\" antes (EJEMPLO: \"aprobado #12\"). Nunca inventes ni escribas teléfonos ni números tipo \"55…\".")
+SYSTEM_PROMPT += "\n\n" + EXAMPLES_RULE.replace("aprobado #12", "quiero el Combo Detox")
 
 # Cache acotado para deduplicar reintentos del webhook de Meta (mismo message id).
 _PROCESSED_MESSAGE_IDS: deque = deque(maxlen=500)
 _PROCESSED_MESSAGE_IDS_SET: set = set()
 
-# Memoria de conversación en proceso, por número de teléfono. Se pierde si el
-# servidor se reinicia (no hay base de datos); suficiente para sostener el
-# intake de edad/salud dentro de una misma sesión de chat.
-CONVERSATION_HISTORY_LIMIT = 24  # mensajes (usuario+asistente) por conversación
-CONVERSATION_TTL_SECONDS = 24 * 60 * 60  # se reinicia el intake tras 24h de silencio
-
-_CONVERSATIONS: dict = defaultdict(lambda: deque(maxlen=CONVERSATION_HISTORY_LIMIT))
-_CONVERSATION_LAST_SEEN: dict = {}
+# Memoria unificada (ver memory.py): ventana reciente por contacto (cantidad de mensajes y horas configurables)
+# restaurada desde la base de datos tras un reinicio; aislada por teléfono (clientes) y por rol (equipo).
+CONVERSATION_HISTORY_LIMIT = memory.CLIENT_LIMIT
+CONVERSATION_TTL_SECONDS = memory.CLIENT_TTL_HOURS * 60 * 60
+_CONVERSATIONS = memory.clients
 
 
 def _get_history(sender_phone: str) -> deque:
-    now = time.monotonic()
-    last_seen = _CONVERSATION_LAST_SEEN.get(sender_phone)
-    if last_seen is not None and (now - last_seen) > CONVERSATION_TTL_SECONDS:
-        _CONVERSATIONS.pop(sender_phone, None)
-    _CONVERSATION_LAST_SEEN[sender_phone] = now
-    return _CONVERSATIONS[sender_phone]
+    return memory.clients.get(sender_phone)
+
+
+def _history_key(phone) -> str:
+    """Llave de memoria del contacto (últimos 10 dígitos: 521… y 52… son la misma persona)."""
+    return memory.last10(phone)
+
+
+def _history_add(phone, role: str, text: str) -> None:
+    """Agrega a la memoria del contacto lo que pasó fuera de la respuesta del modelo (ubicación, cotización,
+    opciones de envío, avisos automáticos) para que TEO no lo olvide. Sin duplicar lo que ya está."""
+    if not text or not phone:
+        return
+    history = _get_history(phone)
+    recent = list(history)[-6:]
+    if role == "assistant" and any(m.get("role") == "assistant" and m.get("content") == text for m in recent):
+        return
+    if role == "user" and recent and recent[-1].get("role") == "user" and recent[-1].get("content") == text:
+        return
+    history.append({"role": role, "content": text})
 
 
 def _already_processed(message_id: str) -> bool:
@@ -1168,7 +1183,7 @@ PACKAGE_DATA_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "telefono_cliente": {"type": "string", "description": "Teléfono del cliente del pedido, si lo menciona."},
+                "telefono_cliente": {"type": "string", "description": "Referencia del cliente tal como aparece en el aviso: número de pedido (ej. \"#12\") o su nombre. Si Armando escribe un teléfono, pásalo en dígitos. Solo si lo menciona."},
                 "producto": {"type": "string", "description": "Combo o protocolo, si lo menciona."},
                 "largo": {"type": "number", "description": "Largo de la caja en cm."},
                 "ancho": {"type": "number", "description": "Ancho de la caja en cm."},
@@ -1845,11 +1860,10 @@ async def _escalate_clinical_case(
     await send_whatsapp_message(
         http_client, CEO_PHONE_NUMBER,
         f"🩺 Caso clínico #{escalation_id} — consulta urgente\n"
-        f"Cliente: {name or 'sin nombre'} ({sender_phone})\n\n"
+        f"Cliente: {client_ref.label(sender_phone)}\n\n"
         f"Resumen: {resumen_caso}\n\n"
         f"Preguntas:\n{preguntas_para_alma}\n\n"
-        f"Responde este mensaje con tu recomendación y el número de teléfono del cliente para que TEO se lo "
-        f"transmita.",
+        f"Responde este mensaje con el nombre del cliente y tu recomendación para que TEO se la transmita.",
     )
     logger.info("Caso clínico #%s escalado a Alma para %s.", escalation_id, sender_phone)
     return (
@@ -1965,6 +1979,7 @@ def _parse_money(value) -> float:
 async def _send_whatsapp_image_by_id(http_client: httpx.AsyncClient, to: str, media_id: str, caption: str = None) -> None:
     if not to or not media_id:
         return
+    caption = _for_recipient(to, caption)
     if _hold_for_staff(to, "image", {"media_id": media_id, "caption": caption}):
         return
     await _raw_send_image(http_client, to, media_id, caption)
@@ -2105,7 +2120,7 @@ async def _validate_distributor_discount(
                  f"Cuando lo hagas, mándame por aquí la captura de tu comprobante.")
     await send_whatsapp_message(http_client, updated["phone"], text)
     storage.log_message(updated["phone"], "assistant", text)
-    _get_history(updated["phone"]).append({"role": "assistant", "content": text})
+    _history_add(updated["phone"], "assistant", text)
     logger.info("Validación de descuento orden %s: %s (%s%%).", order["id"], updated["discount_status"], porcentaje)
     if id_activo:
         # Memoria del distribuidor: nombre, WhatsApp e ID verificados; su descuento se aplica solo en adelante.
@@ -2155,7 +2170,7 @@ async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict)
     name = customer.get("name") if customer else None
     summary = (
         f"📥 Nuevo pago reportado, pendiente de revisión.\n"
-        f"Cliente: {name or 'sin nombre'} ({order['phone']})\n"
+        f"Cliente: {client_ref.label(order)}\n"
         f"Producto: {order.get('product') or 'no especificado'}\n"
         f"Monto esperado: {_control_amount(order)}\n"
         f"{_prepaid_line_for_control(order)}"
@@ -2165,7 +2180,7 @@ async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict)
         f"{_format_order_location(order)}\n\n"
         f"Envío ya elegido por el cliente: {order.get('shipping_choice') or 'no especificado'} "
         f"(entrega estimada: {order.get('delivery_estimate') or 'no especificada'})\n\n"
-        f"Para autorizar, responde con el teléfono del cliente (ej. \"confirmado {order['phone']}\"). Si "
+        f"Para autorizar, responde con el número de pedido. EJEMPLO: \"confirmado #{order['id']}\". Si "
         f"quieres cambiar el tiempo de entrega, inclúyelo; si no, se usa el ya cotizado. Para rechazar, "
         f"dilo explícitamente con el motivo."
     )
@@ -2175,11 +2190,9 @@ async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict)
 
 
 async def _forward_order_to_logistics(http_client: httpx.AsyncClient, order: dict) -> None:
-    customer = storage.get_customer(order["phone"])
-    name = customer.get("name") if customer else None
     summary = (
         f"📦 Pago autorizado, listo para empaque y despacho.\n"
-        f"Cliente: {name or 'sin nombre'} ({order['phone']})\n"
+        f"Cliente: {client_ref.label(order)}\n"
         f"Producto: {order.get('product') or 'no especificado'}\n"
         f"Tiempo de entrega comprometido: {order.get('delivery_estimate') or 'no especificado'}\n\n"
         f"{_format_order_location(order)}"
@@ -2331,8 +2344,7 @@ def _delivery_learning_block(order: dict) -> str:
 
 
 async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict) -> None:
-    customer = storage.get_customer(order["phone"])
-    name = customer.get("name") if customer else None
+    who = client_ref.label(order)
     breakdown, _total = shipping.estimate_weight_breakdown(order.get("product"))
     breakdown_text = "\n".join(f"  - {p}: {w} kg" for p, w in breakdown) or "  (sin desglose disponible)"
     options = json.loads(order.get("shipping_options_json") or "[]")
@@ -2357,7 +2369,7 @@ async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict
         f"{foreign_shipping.address_text(foreign_shipping.address_from_order(order))}\n\n" if foreign else "")
     summary = (
         f"📍 Nueva cotización de envío, pendiente de aprobación.\n"
-        f"Cliente: {name or 'sin nombre'} ({order['phone']})\n"
+        f"Cliente: {who}\n"
         f"Producto: {order.get('product') or 'no especificado'}\n\n"
         f"{foreign_block}"
         f"Peso por producto:\n{breakdown_text}\n"
@@ -2371,8 +2383,8 @@ async def _forward_quote_to_approver(http_client: httpx.AsyncClient, order: dict
         f"{_package_reference_block(order)}"
         f"{_delivery_learning_block(order)}"
         f"Opciones calculadas:\n{options_text}\n\n"
-        f"Para aprobar, responde con el teléfono del cliente (ej. \"aprobado {order['phone']}\"). Si "
-        f"quieres ajustar el precio final, inclúyelo (ej. \"aprobado {order['phone']}, precio final $350\"). "
+        f"Para aprobar, responde con el número de pedido. EJEMPLO: \"aprobado #{order['id']}\". Si "
+        f"quieres ajustar el precio final, inclúyelo. EJEMPLO: \"aprobado #{order['id']}, precio final $350\". "
         f""
     )
     await delivery_learning.notify_team(http_client, order["id"], "cotizacion", delivery_learning.location_key(order),
@@ -2528,7 +2540,7 @@ async def _notify_quote_resolution(http_client, order: dict, approved_by: str, a
         who = delivery_learning._staff_name(approved_by)
         await delivery_learning.notify_team(
             http_client, order["id"], "cotizacion_resuelta", delivery_learning.location_key(order),
-            f"ℹ️ {who} {action} la cotización de envío de {order['phone']}; ya no hace falta que la revises.",
+            f"ℹ️ {who} {action} la cotización de envío de {client_ref.label(order)}; ya no hace falta que la revises.",
             exclude=approved_by)
     except Exception:
         logger.exception("No se pudo avisar la resolución de la cotización %s.", order.get("id"))
@@ -2546,7 +2558,10 @@ async def _approve_quote(
     cliente. La primera respuesta es la que vale; al otro se le avisa."""
     client_digits = re.sub(r"\D", "", telefono_cliente or "")
     if not client_digits:
-        return "No pude identificar el teléfono del cliente, inclúyelo de nuevo (solo dígitos)."
+        pending = storage.list_pending_quotes()
+        if len(pending) != 1:
+            return "No identifiqué al cliente. Dime su nombre o su número de pedido. EJEMPLO: \"#12\" o \"Marta López\"."
+        client_digits = re.sub(r"\D", "", pending[0]["phone"])
 
     order = storage.get_active_order(client_digits)
     matched_phone = client_digits
@@ -2559,7 +2574,8 @@ async def _approve_quote(
                 break
 
     if not order or order.get("status") != "cotizacion_pendiente_aprobacion":
-        return f"No encontré una cotización pendiente de aprobación para el teléfono {telefono_cliente}."
+        return (f"No encontré una cotización pendiente de aprobación para "
+                f"{client_ref.label(order) if order else 'ese cliente'}.")
     team_hours.resolve(matched_phone, "logistica")
 
     if not aprobado:
@@ -2570,7 +2586,7 @@ async def _approve_quote(
             http_client, matched_phone,
             "Estamos ajustando tu cotización de envío, en un momento te la mando actualizada.",
         )
-        return f"Cotización de {matched_phone} marcada como rechazada/por ajustar."
+        return f"Cotización de {client_ref.label(order)} marcada como rechazada/por ajustar."
 
     options_override = None
     if precio_final is not None:
@@ -2580,7 +2596,7 @@ async def _approve_quote(
 
     updated_order = storage.approve_quote(matched_phone, options_override)
     if not updated_order:
-        return f"No pude aprobar la cotización de {matched_phone} (puede que ya no esté pendiente)."
+        return f"No pude aprobar la cotización de {client_ref.label(order)} (puede que ya no esté pendiente)."
 
     logger.info(
         "Cotización de %s APROBADA%s.", matched_phone,
@@ -2598,7 +2614,7 @@ async def _approve_quote(
         http_client, matched_phone,
         f"{saludo}¡ya tengo cotizado tu envío! Estas son tus opciones:\n\n{options_text}\n\n¿Cuál prefieres?",
     )
-    return f"Cotización de {matched_phone} aprobada y enviada al cliente."
+    return f"Cotización de {client_ref.label(updated_order)} aprobada y enviada al cliente."
 
 
 async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat: bool = False,
@@ -2723,14 +2739,14 @@ async def _reject_shipping_option(http_client, telefono_cliente: str = None, mot
     respaldo, se le cobra con él automáticamente; si no, se le pide que elija una opción cotizada."""
     digits = re.sub(r"\D", "", telefono_cliente or "")
     if not digits:
-        return "Necesito el teléfono del cliente."
+        return "Dime el número de pedido o el nombre del cliente. EJEMPLO: \"#12\" o \"Marta López\"."
     order = None
     for candidate in (digits, f"521{digits[-10:]}", f"52{digits[-10:]}", digits[-10:]):
         order = storage.get_active_order(candidate)
         if order:
             break
     if not order or order.get("status") != "cotizado" or not order.get("shipping_request"):
-        return f"No encontré una solicitud de envío pendiente para {telefono_cliente}."
+        return "No encontré una solicitud de envío pendiente para ese cliente."
     phone, requested, fallback = order["phone"], order["shipping_request"], order.get("shipping_fallback")
     reason = motivo or "por ahora no es posible"
     who = delivery_learning._staff_name(rejected_by) if rejected_by else "El equipo"
@@ -2742,7 +2758,7 @@ async def _reject_shipping_option(http_client, telefono_cliente: str = None, mot
         await _say_to_client(http_client, phone,
                              f"Revisamos tu solicitud de {requested} y {reason} 🙏 Como me indicaste, seguimos con tu "
                              f"opción de respaldo.\n\n{_shipping_payment_message(updated, chosen)}")
-        result = f"Listo: le avisé a {phone} y le cobré con su respaldo {fallback}."
+        result = f"Listo: le avisé a {client_ref.label(order)} y le cobré con su respaldo {fallback}."
     else:
         storage.set_shipping_request(order["id"], None, None)
         options = json.loads(order.get("shipping_options_json") or "[]")
@@ -2750,9 +2766,9 @@ async def _reject_shipping_option(http_client, telefono_cliente: str = None, mot
         await _say_to_client(http_client, phone,
                              f"Revisamos tu solicitud de {requested} y {reason} 🙏 Estas son tus opciones de envío:"
                              f"\n\n{options_text}\n\n¿Cuál prefieres?")
-        result = f"Listo: le avisé a {phone} que no se puede y le recordé sus opciones cotizadas."
+        result = f"Listo: le avisé a {client_ref.label(order)} que no se puede y le recordé sus opciones cotizadas."
     await delivery_learning.notify_team(http_client, order["id"], "metodo_rechazado", requested,
-                                        f"ℹ️ {who} respondió que no se puede '{requested}' para {phone}. {result}",
+                                        f"ℹ️ {who} respondió que no se puede '{requested}' para {client_ref.label(order)}. {result}",
                                         exclude=rejected_by)
     return result
 
@@ -2800,13 +2816,12 @@ async def _forward_enrollment_to_team(http_client: httpx.AsyncClient, enrollment
     summary = (
         f"🆕 Nueva solicitud de inscripción — NO verificada automáticamente, confirmen identidad "
         f"antes de dar de alta.\n"
-        f"Teléfono del aspirante: {enrollment['phone']}\n"
         f"Nombre completo: {enrollment.get('full_name') or 'no especificado'}\n"
         f"Edad: {enrollment.get('age') or 'no especificada'}\n"
         f"Patrocinador: {enrollment.get('sponsor_name') or 'no especificado'} "
         f"({enrollment.get('sponsor_distributor_number') or 'sin número'})\n\n"
         f"Se adjuntan foto de INE y foto de rostro para su revisión. Cuando la des de alta, avísale a TEO "
-        f"con el teléfono del aspirante y en cuánto tiempo se refleja (usa confirmar_inscripcion)."
+        f"con el nombre del aspirante y en cuánto tiempo se refleja (usa confirmar_inscripcion)."
     )
     for recipient in (SALES_PHONE_NUMBER, CEDIS_PHONE_NUMBER):
         await send_whatsapp_message(http_client, recipient, summary)
@@ -2879,7 +2894,7 @@ async def _authorize_order(
     nunca desde la conversación con el cliente."""
     client_digits = re.sub(r"\D", "", telefono_cliente or "")
     if not client_digits:
-        return "No pude identificar el teléfono del cliente, inclúyelo de nuevo (solo dígitos)."
+        return "No identifiqué al cliente. Dime su nombre o su número de pedido. EJEMPLO: \"#12\" o \"Marta López\"."
 
     order = storage.get_active_order(client_digits)
     matched_phone = client_digits
@@ -2958,7 +2973,7 @@ async def _authorize_order(
         f"estimado de entrega: {final_estimate}. Por favor escríbeme en cuanto tengas tu producto en tus manos, "
         f"para acompañarte desde el primer día. Cualquier duda, aquí estoy."
     )
-    _get_history(matched_phone).append({"role": "assistant", "content": confirmation})
+    _history_add(matched_phone, "assistant", confirmation)
     storage.log_message(matched_phone, "assistant", confirmation)
     await send_whatsapp_message(http_client, matched_phone, confirmation)
     await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
@@ -3080,7 +3095,7 @@ OFFER_SHIPPING_OPTION_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "telefono_cliente": {"type": "string", "description": "Solo dígitos."},
+                "telefono_cliente": {"type": "string", "description": "Referencia del cliente tal como aparece en el aviso: número de pedido (ej. \"#12\") o su nombre. Si Armando escribe un teléfono, pásalo en dígitos."},
                 "nombre": {"type": "string", "description": "Ej. 'Uber a domicilio', 'Recoger en CEDIS Chimalhuacán'."},
                 "precio": {"type": "number", "description": "Costo del envío en MXN (0 si no tiene costo)."},
                 "eta": {"type": "string", "description": "Tiempo de entrega, ej. 'hoy mismo', '1-2 días'."},
@@ -3101,7 +3116,7 @@ REJECT_SHIPPING_OPTION_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "telefono_cliente": {"type": "string", "description": "Solo dígitos."},
+                "telefono_cliente": {"type": "string", "description": "Referencia del cliente tal como aparece en el aviso: número de pedido (ej. \"#12\") o su nombre. Si Armando escribe un teléfono, pásalo en dígitos."},
                 "motivo": {"type": "string", "description": "Breve y amable, ej. 'no hay Uber disponible a esa zona'."},
             },
             "required": ["telefono_cliente"],
@@ -3115,7 +3130,7 @@ REGISTER_SHIPPING_PRICE_TOOL = {
         "name": "registrar_precio_envio",
         "description": (
             "Registra un precio regular de envío como referencia (por cliente/distribuidor, zona o método), cuando "
-            "Armando o Belén lo indiquen (ej. 'el Uber a Pantitlán sale en $120', 'a Laura 5512345678 siempre le "
+            "Armando o Belén lo indiquen (ej. 'el Uber a Pantitlán sale en $120', 'a Laura siempre le "
             "cobramos $150 de Estafeta')."
         ),
         "parameters": {
@@ -3123,7 +3138,7 @@ REGISTER_SHIPPING_PRICE_TOOL = {
             "properties": {
                 "metodo": {"type": "string", "description": "domicilio, metro, uber, recoger_cedis u otro (o la paquetería)."},
                 "precio": {"type": "number"},
-                "telefono_cliente": {"type": "string", "description": "Solo dígitos, si es de un cliente/distribuidor."},
+                "telefono_cliente": {"type": "string", "description": "Referencia del cliente tal como aparece en el aviso: número de pedido (ej. \"#12\") o su nombre. Si Armando escribe un teléfono, pásalo en dígitos. Solo si es de un cliente."},
                 "zona": {"type": "string", "description": "Zona, colonia, alcaldía o estación."},
                 "paqueteria": {"type": "string", "description": "FedEx o Estafeta (y modalidad), si aplica."},
                 "estado": {"type": "string", "description": "Estado destino (envíos foráneos)."},
@@ -3144,7 +3159,7 @@ VIEW_SHIPPING_LEARNING_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "telefono_cliente": {"type": "string"},
+                "telefono_cliente": {"type": "string", "description": "Referencia del cliente tal como aparece en el aviso: número de pedido (ej. \"#12\") o su nombre. Si Armando escribe un teléfono, pásalo en dígitos."},
                 "metodo": {"type": "string"},
             },
         },
@@ -3161,7 +3176,7 @@ APPROVE_QUOTE_TOOL = {
             "properties": {
                 "telefono_cliente": {
                     "type": "string",
-                    "description": "Teléfono del cliente mencionado por el humano, solo dígitos.",
+                    "description": "Referencia del cliente tal como aparece en el aviso: número de pedido (ej. \"#12\") o su nombre. Si Armando escribe un teléfono, pásalo en dígitos.",
                 },
                 "aprobado": {
                     "type": "boolean",
@@ -3376,7 +3391,7 @@ distributor_validation.configure(WHATSAPP_API_URL, WHATSAPP_TOKEN, SALES_PHONE_N
 
 def _remember_for_client(phone: str, text: str) -> None:
     storage.log_message(phone, "assistant", text)
-    _get_history(phone).append({"role": "assistant", "content": text})
+    _history_add(phone, "assistant", text)
 
 
 enrollment_flow.configure(
@@ -3416,17 +3431,38 @@ def _describe_outbound(payload: dict):
     return None
 
 
+def _memory_target(phone) -> str:
+    """A qué memoria pertenece un contacto ahora: 'cliente' (clientes, distribuidores, equipo en *mi plan* o sin
+    asistente de rol), 'equipo' (integrante en su rol, llave staff:…) o 'coach' (Belén, memoria de coaching)."""
+    normalized = _normalize_phone(phone)
+    if normalized not in STAFF_PHONE_NUMBERS or storage.is_distributor_mode(phone):
+        return "cliente"
+    if normalized == _normalize_phone(SALES_PHONE_NUMBER):
+        return "coach"
+    if normalized in {_normalize_phone(p) for p in _STAFF_ROUTE_PHONES if p}:
+        return "equipo"
+    return "cliente"           # p. ej. Rubén: conversa con TEO por el flujo general (memoria de contacto)
+
+
 def _log_outbound(payload) -> None:
     """Registra en el historial cada mensaje que Meta aceptó para un contacto (no para el equipo)."""
     try:
         if not isinstance(payload, dict) or payload.get("messaging_product") != "whatsapp" or not payload.get("to"):
             return
         to = re.sub(r"\D", "", str(payload["to"]))
-        if _normalize_phone(to) in STAFF_PHONE_NUMBERS:
-            return
         text = _describe_outbound(payload)
-        if text:
-            storage.log_message(to, "assistant", text)
+        if not text:
+            return
+        target = _memory_target(to)
+        if target == "equipo":
+            memory.staff_add(to, "assistant", text)      # avisos al equipo: contexto para su siguiente respuesta
+            return
+        if target == "coach":
+            if payload.get("type") == "text":            # Belén: avisos de TEO dentro de su memoria de coaching
+                storage.log_message(sales_coach.history_key(to), "assistant", text)
+            return
+        storage.log_message(to, "assistant", text)
+        _history_add(to, "assistant", text)              # cotizaciones, opciones de envío y avisos automáticos
     except Exception:
         logger.exception("No se pudo registrar un mensaje saliente en el historial.")
 
@@ -3439,6 +3475,8 @@ class OutboundLoggingClient:
         self._client = client
 
     async def post(self, url, *args, **kwargs):
+        if kwargs.get("json") is not None and str(url).rstrip("/").endswith("/messages"):
+            kwargs["json"] = _scrub_payload(kwargs["json"])
         response = await self._client.post(url, *args, **kwargs)
         payload = kwargs.get("json")
         if payload is not None and str(url).rstrip("/").endswith("/messages") \
@@ -3565,6 +3603,11 @@ STAFF_MEMBERS = {
     TRAINING_PHONE_NUMBER: ("Rubén", "capacitacion"),
 }
 staff_guide.configure(STAFF_MEMBERS)
+memory.configure(STAFF_MEMBERS, steps_for=lambda phone: team_testing.steps_for(phone))
+# Integrantes con asistente de rol propio (memoria staff:…). Belén usa su coaching (coach:…); quien no tenga ruta de
+# rol (p. ej. Rubén o un número extra por variable de entorno) conversa por el flujo general con memoria de contacto.
+_STAFF_ROUTE_PHONES = (*CONTROL_PHONE_NUMBERS, LOGISTICS_PHONE_NUMBER, CEDIS_PHONE_NUMBER, MARKETING_PHONE_NUMBER,
+                       CEO_PHONE_NUMBER)
 team_testing.configure(
     STAFF_MEMBERS, jahve_phone=os.environ.get("JAHVE_PHONE"),
     send_document=lambda http, to, data, filename, caption: _upload_and_send_document(http, to, data, filename, caption),
@@ -3590,49 +3633,53 @@ distributor_validation.set_availability(
 
 STAFF_ALMA_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda a Alma Benítez, CEO de \
 I'AM, a responder casos clínicos delicados que TEO le escaló. Cuando te escriba con una recomendación \
-técnica para un caso (identificando al cliente por su teléfono), usa la función `responder_caso_clinico` con \
-el teléfono del cliente y su respuesta técnica completa, tal cual la haya dado — no la resumas ni la \
-reinterpretes. Si no puedes identificar el teléfono del cliente en su mensaje, NO llames a la función: \
-responde en texto pidiendo que lo incluya."""
+técnica para un caso (identificando al cliente por su nombre), usa la función `responder_caso_clinico` con \
+la referencia del cliente y su respuesta técnica completa, tal cual la haya dado — no la resumas ni la \
+reinterpretes. Si no puedes identificar al cliente en su mensaje, NO llames a la función: \
+responde en texto pidiendo su nombre. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo."""
 
 STAFF_CONTROL_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda al equipo de control de \
 pagos de I'AM a autorizar o rechazar pagos reportados por clientes. Tu única función es interpretar el \
-mensaje en español del humano y llamar a la función `autorizar_pedido` con: el teléfono del cliente que \
-mencione (solo dígitos), si aprueba o rechaza el pago, y opcionalmente un tiempo de entrega si quiere \
-sobreescribir el que el cliente ya eligió al cotizar su envío (normalmente no hace falta darlo de nuevo). Si \
-no puedes identificar el teléfono del cliente en el mensaje, NO llames a la función: responde en texto \
-pidiendo que lo incluya.
+mensaje en español del humano y llamar a la función `autorizar_pedido` con: la referencia del cliente que \
+mencione (número de pedido "#12" o su nombre), si aprueba o rechaza el pago, y opcionalmente un tiempo de entrega si \
+quiere sobreescribir el que el cliente ya eligió al cotizar su envío (normalmente no hace falta darlo de nuevo). Si \
+no puedes identificar al cliente en el mensaje, NO llames a la función: responde en texto pidiendo el número de \
+pedido o el nombre. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo.
 También revisas los reportes de comisiones de líderes que TEO genera en cada corte (días 14 y 29): si dice que el \
 reporte está correcto ("correcto", "está bien", "valídalo"), usa `validar_reporte_comisiones`; si dice que hay un error \
 o discrepancia, usa `reportar_error_comisiones` con lo que dijo; si pregunta cómo va o quiere verlo, usa \
-`ver_reporte_comisiones`. Un "confirmado <teléfono>" sigue siendo autorizar un pago. Las fotos de comprobantes de \
+`ver_reporte_comisiones`. Un "confirmado #12" o "confirmado Marta" sigue siendo autorizar un pago. Las fotos de comprobantes de \
 comisión y el Excel corregido se procesan solos al recibirlos."""
 
 STAFF_ARMANDO_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda a Armando (Logística, \
 cotizaciones y puntos de entrega) de I'AM. Puedes hacer estas cosas: (1) aprobar o rechazar una cotización de \
-envío con `aprobar_cotizacion` (teléfono del cliente, aprobado/rechazado, precio final si lo ajusta), (2) \
+envío con `aprobar_cotizacion` (referencia del cliente, aprobado/rechazado, precio final si lo ajusta), (2) \
 actualizar el inventario de un producto con `actualizar_inventario` (producto, cantidad en existencia), o (3) \
 registrar los datos reales de un paquete empacado con `registrar_datos_paquete` cuando mande medidas, peso y costo \
 del envío (si escribe las medidas como "30x20x15", sepáralas en largo, ancho y alto; si menciona al cliente o el \
 combo, inclúyelos; si falta algún dato, NO lo inventes: pídeselo). Para consultar lo aprendido usa \
 `ver_referencias_paquetes`. \
 Envíos (solo tú los atiendes): si el cliente pidió un método que no estaba cotizado (Uber, recoger en CEDIS, otra \
-estación) y Armando da su costo, usa `ofrecer_opcion_envio` (teléfono, nombre de la opción, precio, tiempo); si dice \
-que no se puede o sale muy caro, usa `rechazar_opcion_envio` (teléfono y motivo). Si te \
+estación) y Armando da su costo, usa `ofrecer_opcion_envio` (referencia, nombre de la opción, precio, tiempo); si dice \
+que no se puede o sale muy caro, usa `rechazar_opcion_envio` (referencia y motivo). Si te \
 dice un precio regular de envío ("el Uber a Pantitlán sale en $120"), guárdalo con `registrar_precio_envio`; para \
 consultar precios e historial de hábitos usa `ver_aprendizaje_envios`. \
+PRIVACIDAD: Armando NUNCA ve el teléfono de los clientes; los identifica por su nombre y número de pedido \
+(\"Marta López · pedido #12\"). En `telefono_cliente` pasa la referencia tal como la diga él (\"#12\" o el nombre) y \
+el sistema la resuelve. Nunca le escribas ni le pidas un teléfono de cliente. \
 Interpreta el mensaje del humano y llama a la función que corresponda. Si es sobre una cotización y no \
-puedes identificar el teléfono del cliente, NO llames a la función: responde en texto pidiendo que lo incluya."""
+puedes identificar al cliente (ni por el historial ni por la lista de pendientes), NO llames a la función: \
+responde en texto pidiendo el número de pedido o el nombre."""
 
 STAFF_YENI_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda a Yeni (CEDIS \
 Chimalhuacán) de I'AM. Para altas de nuevos socios del flujo con pago (te llega un paquete con INE y selfie), usa \
-`revisar_alta_socio` con el teléfono del aspirante y la acción (aprobar, pedir_fotos con motivo, o rechazar con \
+`revisar_alta_socio` con el nombre del aspirante y la acción (aprobar, pedir_fotos con motivo, o rechazar con \
 motivo). Para aprobar son OBLIGATORIOS el ID de empresario que I'AM le asignó y el % de descuento: si falta alguno, NO \
 llames a la función y pídeselo. Además puedes: (1) confirmar que ya diste de alta a un nuevo socio con \
-`confirmar_inscripcion` (teléfono del aspirante, tiempo en que se refleja la inscripción), o (2) actualizar \
+`confirmar_inscripcion` (nombre del aspirante, tiempo en que se refleja la inscripción), o (2) actualizar \
 el inventario de un producto con `actualizar_inventario` (producto, cantidad en existencia). Interpreta el \
-mensaje del humano y llama a la función que corresponda. Si no puedes identificar el teléfono del aspirante, \
-NO llames a `confirmar_inscripcion`: responde en texto pidiendo que lo incluya."""
+mensaje del humano y llama a la función que corresponda. Si no puedes identificar al aspirante, \
+NO llames a `confirmar_inscripcion`: responde en texto pidiendo su nombre completo. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo."""
 
 STAFF_JACOB_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda a Jacob Riveros, quien \
 tiene un rol doble en I'AM: Marketing e Inteligencia de Conversaciones, y también Jefe de Producción. Puedes \
@@ -3651,7 +3698,7 @@ obligatoria en los videos de negocio), verlos con `listar_contenido_seguimiento`
 `ver_conversacion` (teléfono o nombre); para corregir un mensaje que TEO ya mandó, `editar_mensaje` con el teléfono y el \
 texto nuevo EXACTO como lo escribió (y el número # si indica cuál; si no, se corrige el último de TEO); para ver quién \
 editó qué, `ver_ediciones`.
-Si falta algún dato obligatorio, NO llames a la función: responde en texto pidiendo el dato que falta."""
+Si falta algún dato obligatorio, NO llames a la función: responde en texto pidiendo el dato que falta. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo."""
 
 
 async def _handle_staff_message(
@@ -3661,11 +3708,20 @@ async def _handle_staff_message(
     el SYSTEM_PROMPT de cara al cliente, es un flujo interno separado. `dispatch` mapea nombre
     de función -> coroutine que recibe (http_client, **args) y devuelve el texto de resultado."""
     try:
+        window = list(memory.staff_window(sender_phone))
+        if window and window[-1] == {"role": "user", "content": user_text[:memory.STAFF_ENTRY_CHARS]}:
+            window = window[:-1]                         # ya se registró al recibirlo
+        else:
+            memory.staff_add(sender_phone, "user", user_text)
+        messages = [{"role": "system", "content": system_prompt + "\n\n" + EXAMPLES_RULE}]
+        context = memory.staff_context(sender_phone, bool(window))
+        if context:
+            messages.append({"role": "system", "content": context})
+        messages += window + [{"role": "user", "content": user_text}]
+        logger.info("Contexto de equipo para %s: %s + %d nota(s) de contexto.", memory.mask(sender_phone),
+                    memory.summarize(window), context.count("\n\n") + 1 if context else 0)
         completion = await _create_chat_completion(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_text},
-            ],
+            messages=messages,
             tools=tools,
             temperature=0.2,
             max_tokens=2000,
@@ -3684,6 +3740,10 @@ async def _handle_staff_message(
         handler = dispatch.get(tool_call.function.name)
         if not handler:
             await send_whatsapp_message(http_client, sender_phone, f"No reconozco la función '{tool_call.function.name}'.")
+            return
+        error = _resolve_staff_refs(tool_call.function.name, args)
+        if error:
+            await send_whatsapp_message(http_client, sender_phone, error)
             return
         result = await handler(http_client, **args)
         await send_whatsapp_message(http_client, sender_phone, result)
@@ -3721,19 +3781,70 @@ def _conversation_tools(staff_phone: str, deliver_directly: bool = False):
     return tools, dispatch
 
 
+def _resolve_client_ref(kw: dict):
+    """Armando se refiere al cliente por "#pedido" o nombre (nunca ve su teléfono): aquí se traduce a teléfono.
+    Devuelve un mensaje de error para Armando si la referencia no identifica a un cliente."""
+    ref = kw.get("telefono_cliente")
+    if ref in (None, ""):
+        return None
+    phone, error = client_ref.resolve(ref)
+    if error:
+        return error
+    kw["telefono_cliente"] = phone
+    return None
+
+
+# Herramientas que resuelven su propio contacto (números de la lista de conversaciones, nombres, #mensaje).
+_SELF_RESOLVING_TOOLS = {"ver_conversacion", "editar_mensaje", "ver_conversaciones_recientes", "ver_ediciones"}
+
+
+def _resolve_staff_refs(tool_name: str, kw: dict):
+    """El equipo nombra a los clientes por su nombre o "#pedido": cada argumento telefono_* se traduce aquí."""
+    if tool_name in _SELF_RESOLVING_TOOLS:
+        return None
+    for key in [k for k in kw if k.startswith("telefono") and kw.get(k) not in (None, "")]:
+        phone, error = client_ref.resolve(kw[key])
+        if error:
+            return error
+        kw[key] = phone
+    return None
+
+
+def _with_staff_refs(name: str, func):
+    async def _handler(http_client, **kw):
+        error = _resolve_staff_refs(name, kw)
+        return error if error else await func(http_client, **kw)
+    return _handler
+
+
+def _with_client_ref(func):
+    async def _handler(http_client, **kw):
+        error = _resolve_client_ref(kw)
+        return error if error else await func(http_client, **kw)
+    return _handler
+
+
 def _shipping_staff_tools(staff_phone: str):
-    """Herramientas de envío compartidas por Armando y Belén."""
+    """Herramientas de envío de Armando (Logística). Se refiere al cliente por "#pedido" o nombre."""
+    @_with_client_ref
     async def _approve(http_client, **kw):
         return await _approve_quote(http_client, approved_by=staff_phone, **kw)
 
+    @_with_client_ref
     async def _offer(http_client, **kw):
         return await delivery_learning.offer_option(http_client, offered_by=staff_phone, **kw)
 
+    @_with_client_ref
     async def _price(http_client, **kw):
         return await delivery_learning.register_price(http_client, recorded_by=staff_phone, **kw)
 
+    @_with_client_ref
     async def _reject(http_client, **kw):
         return await _reject_shipping_option(http_client, rejected_by=staff_phone, **kw)
+
+    @_with_client_ref
+    async def _learning(http_client, **kw):
+        return await delivery_learning.view_learning(http_client, **kw)
 
     tools = [APPROVE_QUOTE_TOOL, OFFER_SHIPPING_OPTION_TOOL, REJECT_SHIPPING_OPTION_TOOL, REGISTER_SHIPPING_PRICE_TOOL,
              VIEW_SHIPPING_LEARNING_TOOL]
@@ -3742,7 +3853,7 @@ def _shipping_staff_tools(staff_phone: str):
         "aprobar_cotizacion": _approve,
         "ofrecer_opcion_envio": _offer,
         "registrar_precio_envio": _price,
-        "ver_aprendizaje_envios": delivery_learning.view_learning,
+        "ver_aprendizaje_envios": _learning,
     }
     return tools, dispatch
 
@@ -3763,10 +3874,10 @@ async def _handle_belen_message(http_client: httpx.AsyncClient, sender_phone: st
             return await belen_relay.answer_points(http, answered_by=sender_phone, **kw)
 
         reply = await sales_coach.reply_to(
-            http_client, sender_phone, user_text,
+            http_client, sender_phone, user_text, extra_context=memory.staff_context(sender_phone, False),
             extra_tools=[CONFIRM_ENROLLMENT_TOOL, VALIDATE_DISCOUNT_TOOL, LIST_PENDING_DISCOUNTS_TOOL,
                          REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL, ANSWER_POINTS_TOOL, *review_tools],
-            extra_dispatch={
+            extra_dispatch={name: _with_staff_refs(name, fn) for name, fn in {
                 **review_dispatch,
                 "responder_puntos_distribuidor": _answer_points,
                 "confirmar_inscripcion": _confirm_enrollment,
@@ -3774,7 +3885,7 @@ async def _handle_belen_message(http_client: httpx.AsyncClient, sender_phone: st
                 "fijar_comision_lider": network_commissions.set_leader_commission,
                 "validar_descuento_distribuidor": _validate_distributor_discount,
                 "ver_validaciones_pendientes": _list_pending_discounts,
-            },
+            }.items()},
         )
     except Exception:
         logger.exception("Error en el coaching de ventas de %s.", sender_phone)
@@ -3787,9 +3898,9 @@ async def _confirm_enrollment(
 ) -> str:
     client_digits = re.sub(r"\D", "", telefono_aspirante or "")
     if not client_digits:
-        return "No pude identificar el teléfono del aspirante, inclúyelo de nuevo (solo dígitos)."
+        return "No identifiqué al aspirante. Dime su nombre completo. EJEMPLO: \"Marta López\"."
     if not tiempo_reflejo:
-        return "Necesito que me digas en cuánto tiempo se reflejará la inscripción (ej. '24 horas')."
+        return "Necesito que me digas en cuánto tiempo se reflejará la inscripción. EJEMPLO: \"24 horas\"."
 
     matched_phone = client_digits
     enrollment = storage.confirm_enrollment(matched_phone, tiempo_reflejo)
@@ -3858,7 +3969,7 @@ async def _respond_clinical_case(
 ) -> str:
     client_digits = re.sub(r"\D", "", telefono_cliente or "")
     if not client_digits:
-        return "No pude identificar el teléfono del cliente, inclúyelo de nuevo (solo dígitos)."
+        return "No identifiqué al cliente. Dime su nombre o su número de pedido. EJEMPLO: \"#12\" o \"Marta López\"."
     if not respuesta_tecnica:
         return "Necesito el contenido de tu respuesta técnica para poder transmitirla."
 
@@ -3873,12 +3984,12 @@ async def _respond_clinical_case(
                 break
 
     if not escalation:
-        return f"No encontré un caso clínico pendiente para el teléfono {telefono_cliente}. Verifica el número."
+        return "No encontré un caso clínico pendiente de ese cliente. Dime su nombre completo."
 
     customer_message = await _format_alma_response_for_customer(matched_phone, respuesta_tecnica)
     await send_whatsapp_message(http_client, matched_phone, customer_message)
     logger.info("Caso clínico #%s respondido por Alma y transmitido a %s.", escalation["id"], matched_phone)
-    return f"Listo, tu respuesta ya fue transmitida a {matched_phone}."
+    return f"Listo, tu respuesta ya fue transmitida a {client_ref.label(matched_phone)}."
 
 
 async def _broadcast_inventory_update(http_client: httpx.AsyncClient) -> None:
@@ -4092,9 +4203,8 @@ async def _handle_payment_proof(
             "¡Gracias! Ya recibí tu comprobante 🙌 Dame un momento, por favor: lo estoy pasando a nuestro equipo para "
             "que verifique tu depósito. En cuanto lo confirmen te aviso por aquí."
         )
-    history = _get_history(sender_phone)
-    history.append({"role": "user", "content": "[comprobante de pago]"})
-    history.append({"role": "assistant", "content": reply})
+    _history_add(sender_phone, "user", "[comprobante de pago]")
+    _history_add(sender_phone, "assistant", reply)
     storage.log_message(sender_phone, "assistant", reply)
     await send_whatsapp_message(http_client, sender_phone, reply)
 
@@ -4465,8 +4575,12 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         except Exception:
             logger.exception("Error entregando avisos retenidos a %s.", sender_phone)
 
+    if is_staff_number and _memory_target(sender_phone) == "equipo":
+        memory.staff_add(sender_phone, "user", message.get("text", {}).get("body", "").strip()
+                         if message.get("type") == "text" else _describe_inbound(message))
     if is_staff_number and message.get("type") == "text":
         staff_body = message.get("text", {}).get("body", "").strip()
+        logger.info("Mensaje del equipo recibido de %s: %s", sender_phone, staff_body[:300])
         try:
             # Primera vez (o nunca se le explicaron): guía de sus funciones. Si solo saludó, ahí queda; si
             # traía una orden, se sigue procesando enseguida.
@@ -4521,6 +4635,7 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         return _handler
 
     def _package_handler_for(staff_phone: str):
+        @_with_client_ref
         async def _handler(http_client, **kw):
             return await package_training.register(http_client, recorded_by=staff_phone, **kw)
         return _handler
@@ -4623,7 +4738,9 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
             return
         if message.get("type") == "text":
             coach_text = message.get("text", {}).get("body", "").strip()
-            if coach_text and not await belen_relay.on_belen_text(http_client, sender_phone, coach_text):
+            if coach_text and await belen_relay.on_belen_text(http_client, sender_phone, coach_text):
+                storage.log_message(sales_coach.history_key(sender_phone), "user", coach_text)
+            elif coach_text:
                 await _handle_belen_message(http_client, sender_phone, coach_text)
         return
 
@@ -4655,6 +4772,7 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
 
     if message.get("type") != "text":
         storage.log_message(sender_phone, "user", _describe_inbound(message))   # imágenes, ubicación, audio…
+        _history_add(sender_phone, "user", _describe_inbound(message))
 
     referral = message.get("referral")
     if message.get("type") in ("image", "location", "document", "audio") and referral:
@@ -4755,6 +4873,8 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
     if stage_note:
         messages.append({"role": "system", "content": stage_note})
     messages += list(history)
+    logger.info("Contexto de cliente para %s: %s + %d nota(s) de estado.", memory.mask(sender_phone),
+                memory.summarize(history), stage_note.count("\n- ") if stage_note else 0)
 
     for attempt in (1, 2):
         try:
@@ -4961,15 +5081,55 @@ _REPLY_TO = contextvars.ContextVar("teo_reply_to", default=None)
 
 
 def _hold_for_staff(to: str, kind: str, payload: dict) -> bool:
+    if storage.is_distributor_mode(to):
+        return False                                   # en "mi plan" recibe todo como cualquier cliente
     if team_hours.should_hold(to, reply_to=_REPLY_TO.get()):
         team_hours.hold(to, kind, payload)
         return True
     return False
 
 
+def _is_logistics(phone) -> bool:
+    return bool(phone) and _normalize_phone(phone) == _normalize_phone(LOGISTICS_PHONE_NUMBER)
+
+
+def _scrubs_for(to) -> bool:
+    """Al equipo interno (en su rol) nunca le llegan teléfonos de clientes: ve nombre y número de pedido. En *mi plan*
+    es un cliente más y recibe sus mensajes tal cual."""
+    return bool(to) and _normalize_phone(to) in STAFF_PHONE_NUMBERS and not storage.is_distributor_mode(to)
+
+
+def _for_recipient(to: str, text: str) -> str:
+    return client_ref.scrub(text) if text and _scrubs_for(to) else text
+
+
+def _scrub_payload(payload):
+    """Copia del mensaje saliente sin teléfonos de clientes si va al equipo (texto, pie de foto/documento y
+    parámetros de plantilla). Cubre también lo que los módulos mandan directo con el cliente HTTP."""
+    try:
+        if not isinstance(payload, dict) or not _scrubs_for(re.sub(r"\D", "", str(payload.get("to") or ""))):
+            return payload
+        data = json.loads(json.dumps(payload))
+        kind = data.get("type")
+        if kind == "text" and data.get("text", {}).get("body"):
+            data["text"]["body"] = client_ref.scrub(data["text"]["body"])
+        elif kind in ("image", "document") and (data.get(kind) or {}).get("caption"):
+            data[kind]["caption"] = client_ref.scrub(data[kind]["caption"])
+        elif kind == "template":
+            for comp in (data.get("template") or {}).get("components") or []:
+                for param in comp.get("parameters") or []:
+                    if param.get("type") == "text" and param.get("text"):
+                        param["text"] = client_ref.scrub(str(param["text"]))
+        return data
+    except Exception:
+        logger.exception("No se pudo limpiar un mensaje saliente al equipo.")
+        return payload
+
+
 async def send_whatsapp_message(http_client: httpx.AsyncClient, to: str, text: str) -> None:
     if not to:
         return
+    text = _for_recipient(to, text)
     if _hold_for_staff(to, "text", {"text": text}):
         return
     await _raw_send_text(http_client, to, text)
@@ -5419,6 +5579,25 @@ def _customer_stage_note(sender_phone: str):
     elif order and foreign_shipping.is_foreign(order) and order.get("status") == "cotizado":
         notes.append("ENVÍO FORÁNEO directo al cliente final: solo FedEx o Estafeta. Si pide otra mensajería, Uber, Metro "
                      "o recoger, llama `elegir_envio` con lo que pidió y el sistema lo encamina a FedEx/Estafeta.")
+    if order and order.get("status") == "cotizacion_pendiente_aprobacion":
+        notes.append("YA MANDÓ SU UBICACIÓN/DIRECCIÓN: su cotización de envío está con Logística (Armando) para "
+                     "aprobación. NO le vuelvas a pedir la ubicación; si pregunta, dile que en cuanto Logística la confirme "
+                     "le llegan sus opciones de envío por aquí.")
+    elif order and order.get("status") == "cotizado" and not order.get("shipping_request"):
+        opts = ", ".join(f"{o['nombre']} (${o['precio']})" for o in json.loads(order.get("shipping_options_json") or "[]"))
+        notes.append(f"YA TIENE SUS OPCIONES DE ENVÍO aprobadas: {opts}. Ayúdalo a elegir y llama `elegir_envio`; no le "
+                     f"pidas la ubicación otra vez.")
+    elif order and order.get("status") == "cotizando" and order.get("dest_lat") is None \
+            and not order.get("shipping_address_json") and not order.get("prepaid"):
+        notes.append("Falta su ubicación para cotizar el envío: pídesela con el clip 📎 → Ubicación.")
+    history_note = memory.order_history_note(sender_phone)
+    if history_note:
+        notes.append(history_note)
+    if team_hours.is_staff(sender_phone) and _memory_target(sender_phone) == "cliente" \
+            and not storage.is_distributor_mode(sender_phone):
+        staff_note = memory.staff_context(sender_phone, False)     # p. ej. Rubén: su paso de pruebas y sugerencias
+        if staff_note:
+            notes.append("INTEGRANTE DEL EQUIPO I'AM (acceso sin límite). " + staff_note.replace("\n\n", " "))
     delivery_note = delivery_learning.stage_note(sender_phone, order)
     if delivery_note:
         notes.append(delivery_note)

@@ -39,42 +39,44 @@ _jahve_last10 = ""
 _send_document = None  # async (http, to, data, filename, caption) -> bool
 _last_reminder = {}  # últimos 10 dígitos -> datetime del último recordatorio de paso
 
-JAHVE_TIP = "💡 Si se te ocurre una mejora o función nueva: *anota para Jahvé: <tu idea>* (no cambia tu paso)."
+JAHVE_TIP = ("💡 Si se te ocurre una mejora o función nueva, escribe *anota para Jahvé:* y tu idea (no cambia tu "
+             "paso). EJEMPLO: \"anota para Jahvé: que la cotización muestre el peso\".")
 
 # (título, instrucciones) por paso, en orden.
 TEST_STEPS = {
     "logistica": [
         ("Cotización de envío solo para ti",
          "Que un número de prueba pida un producto y mande su ubicación en CDMX. Verifica que la cotización te llegue "
-         "SOLO a ti (ya no a Belén). Apruébala (\"aprobado 55…\" o \"aprobado 55…, precio final $350\") y manda la "
-         "aprobación otra vez: la segunda debe decirte que ya no está pendiente (vale la primera respuesta)."),
+         "SOLO a ti, con el nombre del cliente y su número de pedido (sin su teléfono). Apruébala con el número de pedido del aviso (EJEMPLO: "
+         "\"aprobado #12\" o \"aprobado #12, precio final $350\") y manda la aprobación otra vez: la segunda debe decirte que ya no está "
+         "pendiente (vale la primera respuesta)."),
         ("Envío foráneo con FedEx y Estafeta",
          "Repite con una dirección de otro estado: TEO pide la dirección completa de quien recibe, la cotización te "
          "llega marcada como FORÁNEA con solo FedEx/Estafeta; apruébala y verifica que al elegir paquetería el "
          "cliente vea el total producto + envío y a ti te llegue el aviso con ese total."),
         ("Precios históricos de envío",
-         "Registra un precio (\"el Uber a Pantitlán sale en $120\" o \"Estafeta Express a Nuevo León sale en $260\"), "
-         "consúltalo con \"aprendizaje de envíos de 55…\" y revisa que la siguiente cotización de esa zona muestre la "
+         "Registra un precio (EJEMPLO: \"el Uber a Pantitlán sale en $120\" o \"Estafeta Express a Nuevo León sale en $260\"), "
+         "consúltalo con el nombre del cliente o su número de pedido (EJEMPLO: \"aprendizaje de envíos de Marta\") y revisa que la siguiente cotización de esa zona muestre la "
          "referencia histórica."),
     ],
     "ventas": [
         ("Foto de remisión",
-         "Mándame la foto de una remisión con pie \"remisión de 55…\" (de un cliente de prueba con pago confirmado) y "
+         "Mándame la foto de una remisión con el nombre del cliente en el pie (EJEMPLO: \"remisión de Marta\"; un cliente de prueba con pago confirmado) y "
          "verifica que le llegue al cliente y a Araceli. Prueba también sin pie y elige el cliente de la lista."),
         ("Consulta de puntos de un distribuidor",
          "Desde un número de distribuidor de prueba pregunta \"¿cuántos puntos tengo?\": debe quedar en espera y a ti "
-         "llegarte la consulta. Responde \"puntos: 1,250\" y verifica que le llegue tal cual al distribuidor."),
+         "llegarte la consulta. Responde con sus puntos (EJEMPLO: \"puntos: 1,250\") y verifica que le llegue tal cual al distribuidor."),
         ("Ver conversaciones y editar mensajes",
-         "\"conversaciones recientes\", \"ver conversación de 55…\" y luego \"corrige el último mensaje a 55…: <texto>\"; "
+         "Pide la lista, abre una y corrige el último mensaje de TEO (EJEMPLO: \"conversaciones recientes\", \"ver conversación 1\", \"corrige el último mensaje a Marta: <texto>\"); "
          "prueba una corrección corta y una larga (más de 1,500 caracteres) para ver que llegue completa en partes. "
          "Cierra con \"ver ediciones\"."),
     ],
     "marketing": [
         ("Ver conversaciones con imágenes y automáticos",
-         "\"conversaciones recientes\" y \"ver conversación de 55…\" de un cliente que haya mandado fotos o comprobante: "
+         "Abre la conversación de un cliente que haya mandado fotos o comprobante (EJEMPLO: \"conversaciones recientes\" y luego \"ver conversación 1\"): "
          "deben salir imágenes, ubicaciones y mensajes automáticos (opciones de envío, turnos)."),
         ("Editar un mensaje (corto y largo)",
-         "\"corrige el último mensaje a 55…: <texto>\" con un texto corto y luego uno de más de 1,500 caracteres: debe "
+         "Corrige el último mensaje de TEO (EJEMPLO: \"corrige el último mensaje a Marta: <texto>\") con un texto corto y luego uno de más de 1,500 caracteres: debe "
          "llegar completo en partes ordenadas. Revisa con \"ver ediciones\"."),
         ("Consultas sin límite",
          "Escribe *mi plan* y hazme más de 10 preguntas seguidas: no debe haber tope ni mensajes de cierre. Vuelve con "
@@ -82,7 +84,8 @@ TEST_STEPS = {
     ],
     "control_comisiones": [
         ("Autorizar y rechazar pagos",
-         "Con comprobantes de prueba, autoriza uno (\"confirmado 55…\") y rechaza otro con motivo."),
+         "Con comprobantes de prueba, autoriza uno con el número de pedido del aviso y rechaza "
+         "otro con motivo (EJEMPLO: \"confirmado #12\" y \"rechazado #13, monto incorrecto\")."),
         ("Recepción de remisiones",
          "Pídele a Belén que mande una remisión: debe llegarte la foto con el cliente y el producto."),
         ("Consultas sin límite",
@@ -92,21 +95,21 @@ TEST_STEPS = {
     "control": [
         ("Modo mi plan y compra de cliente con envío",
          "• Escribe *mi plan* para hablar conmigo como cliente.\n"
-         "• Pide un producto (ej. \"quiero el Combo Detox\") y mándame tu ubicación con el clip 📎 (o una dirección de "
+         "• Pide un producto (EJEMPLO: \"quiero el Combo Detox\") y mándame tu ubicación con el clip 📎 (o una dirección de "
          "otro estado para probar un envío foráneo).\n"
          "• Avísale a Armando que es una prueba para que apruebe la cotización; elige tu paquetería y revisa el total "
          "(producto + envío) y los datos de pago.\n"
-         "• Manda una captura de prueba como comprobante (después la rechazas desde *modo staff*: \"rechazado 55…, "
+         "• Manda una captura de prueba como comprobante (después la rechazas desde *modo staff* con su número de pedido; EJEMPLO: \"rechazado #12, "
          "prueba\")."),
         ("Registrarte y operar como distribuidor",
-         "• Sigue en *mi plan* y escribe \"ya soy distribuidor, mi ID es IAM-PRUEBA-1 y quiero el Combo Detox\".\n"
+         "• Sigue en *mi plan* y escribe tu ID y el producto (EJEMPLO: \"ya soy distribuidor, mi ID es IAM-PRUEBA-1 y quiero el Combo Detox\").\n"
          "• Avísale a Belén que es prueba para que lo valide con su %; te debe llegar tu precio con descuento.\n"
-         "• Ya validado, pregunta \"¿cuánto me queda el Protocolo Sobrepeso?\": el descuento debe aplicarse solo, sin "
+         "• Ya validado, pregunta por otro producto (EJEMPLO: \"¿cuánto me queda el Protocolo Sobrepeso?\"): el descuento debe aplicarse solo, sin "
          "pedirte el ID otra vez.\n"
-         "• Para cerrar, desde *modo staff* rechaza ese pedido de prueba (\"rechazado 55…, prueba\"): TEO no deja abrir "
+         "• Para cerrar, desde *modo staff* rechaza ese pedido de prueba (EJEMPLO: \"rechazado #12, prueba\"): TEO no deja abrir "
          "una inscripción con un pedido en curso, para no mezclar pagos."),
         ("Registrar a un nuevo distribuidor",
-         "• En *mi plan* escribe \"quiero inscribir a un nuevo socio, mi ID es IAM-PRUEBA-1\".\n"
+         "• En *mi plan* pide inscribir a un socio con tu ID (EJEMPLO: \"quiero inscribir a un nuevo socio, mi ID es IAM-PRUEBA-1\").\n"
          "• Revisa que te llegue en mensajes cortos y en este orden: 1) beneficios (Combo Detox gratis y el descuento), "
          "2) precio, 3) datos de pago y 4) la petición de la captura de pantalla.\n"
          "• Dame el nombre y WhatsApp de un invitado de prueba (que no sea del equipo)."),
@@ -118,7 +121,7 @@ TEST_STEPS = {
         ("Altas de socios",
          "Con un aspirante de prueba, aprueba con su ID de empresario y %, y en otro pide nuevas fotos."),
         ("Inventario",
-         "Escribe \"Power Milk 40 piezas\" y revisa que llegue el aviso."),
+         "Reporta un inventario (EJEMPLO: \"Power Milk 40 piezas\") y revisa que llegue el aviso."),
         ("Consultas sin límite",
          "Escribe *mi plan* y hazme varias preguntas libres; vuelve con *modo staff*."),
     ],
@@ -130,7 +133,7 @@ TEST_STEPS = {
     ],
     "direccion": [
         ("Casos clínicos",
-         "Cuando te llegue un caso, responde con el teléfono del cliente y tu recomendación técnica."),
+         "Cuando te llegue un caso, responde con el nombre del cliente y tu recomendación técnica."),
         ("Consultas sin límite",
          "Escribe *mi plan* y hazme preguntas libres; vuelve con *modo staff*."),
     ],
@@ -336,7 +339,7 @@ async def handle_command(http_client, phone: str, text: str, send) -> bool:
         idea = original[len(original) - len(match.group("text")):].strip() if match.group("text") else ""
         if len(idea) < 3:
             await send(http_client, phone, "¿Qué quieres que le anote a Jahvé? Escríbelo después de los dos puntos, "
-                                           "ej. \"anota para Jahvé: que las remisiones lleguen también por correo\".")
+                                           "EJEMPLO: \"anota para Jahvé: que las remisiones lleguen también por correo\".")
             return True
         name = _display(_members[digits][0])
         step = row.get("paso_prueba_actual") if testing else None

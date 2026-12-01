@@ -384,7 +384,7 @@ def _missing_pct_text(run: dict, lines: list) -> str:
     missing = [l for l in lines if l.get("commission") is None]
     return (f"📊 Para el corte de comisiones del {run['label']} falta el % de comisión de: "
             + "; ".join(f"{l.get('leader_name') or 'sin nombre'} (ID {l['leader_empresario_id']})" for l in missing)
-            + ". Dime, por ejemplo, \"comisión de Laura 10%\" y actualizo el reporte de Ara.")
+            + ". Dime el % de cada uno y actualizo el reporte de Ara. EJEMPLO: \"comisión de Laura 10%\".")
 
 
 async def _notify_missing_pct(http, run: dict, lines: list) -> None:

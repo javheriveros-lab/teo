@@ -192,7 +192,10 @@ def pending_summary(phone: str) -> str:
     lines = []
     for position, t in enumerate(tickets, start=1):
         customer = storage.get_customer(t["client_phone"]) or {}
-        who = f"{customer.get('name') + ' ' if customer.get('name') else ''}({t['client_phone']})"
+        if "logistica" in _areas_of(phone):      # Logística: nombre, nunca el teléfono del cliente
+            who = customer.get("name") or "Cliente sin nombre registrado"
+        else:
+            who = f"{customer.get('name') + ' ' if customer.get('name') else ''}({t['client_phone']})"
         since = _parse(t["created_at"]).strftime("%d/%m %H:%M")
         lines.append(f"{position}. {KIND_LABELS.get(t['kind'], t['kind'])} — {who}, desde {since}")
     text = "📋 *Tu lista de espera*\n" + ("\n".join(lines) if lines else "Sin turnos de clientes.")

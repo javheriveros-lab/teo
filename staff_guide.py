@@ -24,33 +24,36 @@ ROLE_GUIDES = {
     "ventas": ("Ventas", [
         "🤝 *Socio comercial:* platica conmigo de ventas cuando quieras; lun–vie a las 9:00 te llega tu cápsula y "
         "te ayudo con planes, objeciones y seguimiento.",
-        "🪪 *IDs de distribuidor:* te consulto cada ID nuevo; respóndeme si está activo, su % y si aplica a todo "
-        "(ej. \"IAM-123 activo, 25%, todo\").",
+        "🪪 *IDs de distribuidor:* te consulto cada ID nuevo; respóndeme si está activo, su % y si aplica a todo. "
+        "EJEMPLO: \"IAM-123 activo, 25%, todo\".",
         "🆕 *Altas de socios:* aprueba con su ID de empresario y %, pide nuevas fotos o rechaza; avísame cuando "
         "una inscripción quede lista.",
-        "💸 *Comisiones:* fija el % de cada líder (ej. \"comisión de Laura 10%\").",
-        "📄 *Remisiones:* mándame la foto de la remisión (en el pie pon de quién es: teléfono, nombre o ID) y "
-        "se la reenvío al cliente y a Araceli.",
-        "🔢 *Puntos de distribuidores:* cuando un distribuidor pregunte por sus puntos te aviso; respóndeme "
-        "\"puntos: <sus puntos>\" (o \"puntos 55…: …\" si hay varios) y se lo envío.",
+        "💸 *Comisiones:* fija el % de cada líder. EJEMPLO: \"comisión de Laura 10%\".",
+        "📄 *Remisiones:* mándame la foto de la remisión con el nombre del cliente en el pie y se la reenvío al "
+        "cliente y a Araceli. EJEMPLO de pie: \"remisión de Marta López\".",
+        "🔢 *Puntos de distribuidores:* cuando un distribuidor pregunte por sus puntos te aviso; respóndeme con sus "
+        "puntos y se los envío. EJEMPLO: \"puntos: 1,250\" (si hay varios pendientes: \"puntos de Marta: 1,250\").",
         "🚚 Las cotizaciones de envío ahora las atiende solo Armando.",
-        "👀 *Conversaciones:* \"conversaciones recientes\", \"ver conversación de 55…\", \"corrige el último mensaje "
-        "a 55…: <texto>\" y \"ver ediciones\".",
+        "👀 *Conversaciones:* pide la lista, abre una por su número en la lista o por nombre, corrige el último "
+        "mensaje de TEO y revisa las ediciones. EJEMPLO: \"conversaciones recientes\", \"ver conversación 2\", "
+        "\"corrige el último mensaje a Marta: <texto nuevo>\", \"ver ediciones\".",
     ]),
     "logistica": ("Logística", [
-        "📍 *Cotizaciones de envío y pedidos fuera de rango* (solo te llegan a ti): \"aprobado 55…\", "
-        "\"aprobado 55…, precio final $350\" o recházala con el motivo.",
-        "🚕 *Métodos no cotizados* (Uber, CEDIS, otra estación): \"opción 55…, Uber, $120, hoy mismo\" o "
-        "\"no se puede el Uber de 55…\".",
+        "📍 *Cotizaciones de envío y pedidos fuera de rango* (solo te llegan a ti, con el nombre del cliente y su "
+        "número de pedido): apruébala con el número de pedido del aviso, con precio final si lo ajustas, o recházala "
+        "con el motivo. EJEMPLO: \"aprobado #12\" o \"aprobado #12, precio final $350\".",
+        "🚕 *Métodos no cotizados* (Uber, CEDIS, otra estación): dime si se puede, con precio y tiempo, o si no se "
+        "puede. EJEMPLO: \"opción #12, Uber, $120, hoy mismo\" o \"no se puede el Uber de #12\".",
         "📦 *Despacho:* te aviso cada pago autorizado con producto, ubicación y comprobante.",
-        "📏 *Paquetes:* mándame medidas, peso y costo (ej. \"30x20x15, 3.2 kg, $180\"); \"referencias de paquetes\" "
-        "para ver lo aprendido.",
-        "💲 *Precios de envío:* \"el Uber a Pantitlán sale en $120\"; \"aprendizaje de envíos de 55…\" para ver precios y "
-        "hábitos de un cliente.",
-        "🏷️ *Inventario:* \"Power Milk 40 piezas\".",
+        "📏 *Paquetes:* mándame medidas, peso y costo. EJEMPLO: \"30x20x15, 3.2 kg, $180\". Escribe \"referencias "
+        "de paquetes\" para ver lo aprendido.",
+        "💲 *Precios de envío:* dime los precios regulares y consulta lo aprendido de una zona o cliente. "
+        "EJEMPLO: \"el Uber a Pantitlán sale en $120\" o \"aprendizaje de envíos de Marta\".",
+        "🏷️ *Inventario:* dime el producto y cuántas piezas hay. EJEMPLO: \"Power Milk 40 piezas\".",
     ]),
     "control_comisiones": ("Control y comisiones", [
-        "✅ *Pagos:* te llegan los comprobantes; \"confirmado 55…\" para autorizar o \"rechazado 55…, <motivo>\". "
+        "✅ *Pagos:* te llegan los comprobantes con el nombre del cliente y su número de pedido; autoriza o rechaza "
+        "con ese número. EJEMPLO: \"confirmado #12\" o \"rechazado #12, el monto no coincide\". "
         "Fuera de horario primero se confirman los productos y luego el envío.",
         "📊 *Comisiones* (cortes 14 y 29 a las 11:00): te llega el Excel; \"correcto\" para validarlo, \"hay un error: …\" "
         "si algo no cuadra, o mándame el Excel corregido.",
@@ -58,24 +61,27 @@ ROLE_GUIDES = {
         "\"ver reporte\" para ver cómo va.",
     ]),
     "control": ("Control de pagos", [
-        "✅ *Pagos:* te llegan los comprobantes; \"confirmado 55…\" para autorizar o \"rechazado 55…, <motivo>\". "
+        "✅ *Pagos:* te llegan los comprobantes con el nombre del cliente y su número de pedido; autoriza o rechaza "
+        "con ese número. EJEMPLO: \"confirmado #12\" o \"rechazado #12, el monto no coincide\". "
         "Fuera de horario primero se confirman los productos y luego el envío.",
     ]),
     "cedis": ("CEDIS", [
         "🆕 *Altas de socios:* te llega el paquete con INE y selfie; aprueba con su ID de empresario y %, pide nuevas "
         "fotos o rechaza con el motivo.",
-        "📝 *Inscripciones:* avísame cuando una quede lista (teléfono y en cuánto se refleja).",
-        "🏷️ *Inventario:* \"Power Milk 40 piezas\".",
+        "📝 *Inscripciones:* avísame cuando una quede lista, con el nombre del socio y en cuánto se refleja. "
+        "EJEMPLO: \"ya quedó Marta López, se refleja en 24 horas\".",
+        "🏷️ *Inventario:* dime el producto y cuántas piezas hay. EJEMPLO: \"Power Milk 40 piezas\".",
     ]),
     "marketing": ("Marketing y Producción", [
         "🏭 *Producción:* reporta cada lote (producto, cantidad y banda de garantía).",
         "🌱 *Hábitos diarios:* registra, lista o desactiva los hábitos que mando a los clientes a las 9:00.",
         "📣 *Seguimiento:* registra promociones y videos de negocio para los prospectos.",
-        "👀 *Conversaciones:* \"conversaciones recientes\", \"ver conversación de 55…\", \"corrige el último mensaje "
-        "a 55…: <texto>\" y \"ver ediciones\".",
+        "👀 *Conversaciones:* pide la lista, abre una por su número en la lista o por nombre, corrige el último "
+        "mensaje de TEO y revisa las ediciones. EJEMPLO: \"conversaciones recientes\", \"ver conversación 2\", "
+        "\"corrige el último mensaje a Marta: <texto nuevo>\", \"ver ediciones\".",
     ]),
     "direccion": ("Dirección", [
-        "🩺 *Casos clínicos:* te escalo los casos delicados; respóndeme con el teléfono del cliente y tu "
+        "🩺 *Casos clínicos:* te escalo los casos delicados; respóndeme con el nombre del cliente y tu "
         "recomendación técnica y se la transmito con cuidado.",
         "📈 Recibes los avisos de inventario.",
     ]),

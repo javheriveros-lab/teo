@@ -11,6 +11,7 @@ import logging
 import re
 import unicodedata
 
+import client_ref
 import storage
 
 logger = logging.getLogger("teo.belen")
@@ -57,7 +58,7 @@ def _label(phone: str) -> str:
     customer = storage.get_customer(phone) or {}
     profile = storage.get_verified_profile(phone) or {}
     eid = customer.get("empresario_id") or profile.get("empresario_id")
-    return f"{_name(phone)} ({phone})" + (f" · ID {eid}" if eid else "")
+    return client_ref.label(phone) + (f" · ID {eid}" if eid else "")        # nombre y pedido, nunca el teléfono
 
 
 # ---------------------------------------------------------------------------
@@ -191,8 +192,9 @@ async def maybe_points_request(http_client, phone: str, text: str) -> bool:
                                 f"¡Claro{first}! 🙌 Estoy consultando tus puntos con Belén{when} y en cuanto me los pase "
                                 f"te los envío por aquí.")
     pending = storage.list_waiting_points_requests()
-    shortcut = ("Respóndeme: \"puntos: <sus puntos o tu mensaje>\"" if len(pending) == 1
-                else f"Respóndeme: \"puntos {phone[-10:]}: <sus puntos o tu mensaje>\"")
+    who = _name(phone) if _name(phone) and _name(phone) != "sin nombre" else f"#{request_id}"
+    shortcut = ("Respóndeme con sus puntos o tu mensaje. EJEMPLO: \"puntos: 1,250\"" if len(pending) == 1
+                else f"Hay varias consultas: respóndeme con su nombre. EJEMPLO: \"puntos de {who}: 1,250\"")
     await _cfg["send_text"](http_client, _cfg["sales_phone"],
                             f"🔢 Consulta de puntos #{request_id}\nDistribuidor: {_label(phone)}\n"
                             f"Preguntó: «{text.strip()}»\n\n{shortcut} y se lo reenvío tal cual.")

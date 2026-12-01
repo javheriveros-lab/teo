@@ -12,6 +12,7 @@ import logging
 import re
 from datetime import datetime
 
+import client_ref
 import storage
 from scheduler import TIMEZONE, _send, _text_payload
 
@@ -84,10 +85,9 @@ def _history_text(history: dict) -> str:
 
 
 def request_summary(order: dict, customer: dict) -> dict:
-    name = (customer or {}).get("name") or "sin nombre"
     history = storage.get_distributor_id_history(order["distributor_id"], exclude_order_id=order["id"])
     return {
-        "cliente": f"{name} ({order['phone']})",
+        "cliente": client_ref.label(order),
         "id": order["distributor_id"],
         "pedido": f"{order.get('product') or 'producto no especificado'}, {order.get('amount_public') or order.get('amount_expected') or 'monto no especificado'} (precio público, sin envío)",
         "historial": _history_text(history),
@@ -109,7 +109,7 @@ def build_request_text(order: dict, customer: dict, reminder_number: int = 0) ->
         f"2) ¿Qué *porcentaje o nivel de descuento* le corresponde hoy?\n"
         f"3) ¿Aplica a *todo el pedido* o tiene restricciones en algún combo/producto? (si hay restricciones, "
         f"dime el monto final del producto)\n\n"
-        f"Ejemplo: \"{order['phone']}: activo, 30%, aplica a todo\". Mientras no me respondas, el cliente no "
+        f"EJEMPLO: \"activo, 30%, aplica a todo\". Mientras no me respondas, el cliente no "
         f"recibe total ni datos de pago."
     )
 

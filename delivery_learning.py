@@ -19,6 +19,7 @@ import re
 import unicodedata
 
 import foreign_shipping
+import client_ref
 import storage
 
 logger = logging.getLogger("teo.envios")
@@ -131,7 +132,7 @@ def customer_label(order: dict) -> str:
     profile = storage.get_verified_profile(order["phone"]) or {}
     name = customer.get("name") or profile.get("name") or "sin nombre"
     eid = customer.get("empresario_id") or profile.get("empresario_id")
-    return f"{name} ({order['phone']})" + (f" · ID {eid}" if eid else "")
+    return client_ref.label({**order, "phone": order["phone"]}) + (f" · ID {eid}" if eid else "")
 
 
 def location_text(order: dict) -> str:
@@ -216,8 +217,8 @@ async def on_unlisted_method(http_client, order: dict, requested: str, fallback:
         f"Ubicación:\n{location_text(order)}\n\n"
         f"{price_reference_line(order, method) or 'Sin historial de precios para este método todavía.'}\n\n"
         f"{fallback_line}"
-        f"Si se puede, respóndeme: \"opción {order['phone']}, {method_label(method)}, $<precio>, <tiempo de entrega>\" "
-        f"y se la ofrezco al cliente. Si no se puede: \"no se puede {order['phone']}\""
+        f"Si se puede, respóndeme: \"opción #{order['id']}, {method_label(method)}, $<precio>, <tiempo de entrega>\" "
+        f"y se la ofrezco al cliente. Si no se puede: \"no se puede #{order['id']}\""
         + (" y le cobro con su respaldo." if fallback else " y le pido que elija una opción cotizada.")
     )
     await notify_team(http_client, order["id"], "metodo_no_listado", f"{method}:{_norm(requested)}", text)
@@ -229,20 +230,20 @@ async def offer_option(http_client, telefono_cliente: str = None, nombre: str = 
     """Armando agrega una opción de envío (Uber, CEDIS, etc.) a un pedido ya cotizado."""
     digits = re.sub(r"\D", "", telefono_cliente or "")
     if not digits or not nombre or precio is None:
-        return "Necesito el teléfono del cliente, el nombre de la opción y su precio."
+        return "Necesito el cliente (nombre o número de pedido), el nombre de la opción y su precio."
     order = None
     for candidate in (digits, f"521{digits[-10:]}", f"52{digits[-10:]}", digits[-10:]):
         order = storage.get_active_order(candidate)
         if order:
             break
     if not order or order.get("status") not in ("cotizado", "pendiente_pago"):
-        return f"No encontré un pedido con envío cotizado para {telefono_cliente}."
+        return "No encontré un pedido con envío cotizado para ese cliente."
     price = _parse_price(precio)
     if price is None or price < 0 or price > 5000:
         return "El precio de envío no parece válido (0 a $5,000)."
     if foreign_shipping.is_foreign(order) and foreign_shipping.carrier_of(nombre) not in foreign_shipping.ALLOWED_CARRIERS:
         return ("Ese pedido es FORÁNEO: solo se envía por FedEx o Estafeta directo al cliente. Dame la opción con una "
-                "de esas paqueterías (ej. 'opción 55…, FedEx Express, $320, 1-2 días').")
+                "de esas paqueterías. EJEMPLO: \"opción #12, FedEx Express, $320, 1-2 días\".")
     options = json.loads(order.get("shipping_options_json") or "[]")
     options = [o for o in options if _norm(o["nombre"]) != _norm(nombre)]
     options.append({"nombre": nombre, "precio": round(price), "eta": eta or "por confirmar"})
@@ -267,9 +268,9 @@ async def offer_option(http_client, telefono_cliente: str = None, nombre: str = 
                        + ("\n\n¿Con cuál te quedas?" if len(lines) > 1 else "\n\n¿Te quedas con esta opción?"))
     if offered_by:
         await notify_team(http_client, order["id"], "opcion_ofrecida", _norm(nombre),
-                          f"ℹ️ {_staff_name(offered_by)} ofreció al cliente {order['phone']} la opción "
+                          f"ℹ️ {_staff_name(offered_by)} ofreció a {client_ref.label(order)} la opción "
                           f"{nombre} ({_money(price)}).", exclude=offered_by)
-    return f"Opción '{nombre}' ({_money(price)}) agregada y enviada al cliente {order['phone']}."
+    return f"Opción '{nombre}' ({_money(price)}) agregada y enviada a {client_ref.label(order)}."
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +311,7 @@ async def register_price(http_client, metodo: str = None, precio: float = None, 
     """Armando registra un precio regular de envío (por cliente/distribuidor, zona o método)."""
     price = _parse_price(precio)
     if not metodo or price is None:
-        return "Necesito al menos el método de envío y el precio (ej. 'Uber a Pantitlán $120')."
+        return "Necesito al menos el método de envío y el precio. EJEMPLO: \"Uber a Pantitlán $120\"."
     if price < 0 or price > 5000:
         return "El precio de envío no parece válido (0 a $5,000)."
     method = metodo if metodo in METHOD_LABELS else classify_method(metodo)
@@ -330,7 +331,7 @@ async def register_price(http_client, metodo: str = None, precio: float = None, 
                 f"registro(s), promedio {_money(stats['avg'])}.")
     stats = storage.shipping_price_stats(phone=phone, method=method) if phone else \
         storage.shipping_price_stats(method=method, zone=zona) if zona else storage.shipping_price_stats(method=method)
-    who = f" para {phone}" if phone else (f" en {zona}" if zona else "")
+    who = f" para {client_ref.label(phone)}" if phone else (f" en {zona}" if zona else "")
     return (f"✅ Precio de referencia guardado: {method_label(method)}{who} {_money(price)}. "
             f"Referencia actual: {stats['n']} registro(s), promedio {_money(stats['avg'])}.")
 
@@ -342,7 +343,7 @@ async def view_learning(http_client, telefono_cliente: str = None, metodo: str =
     out = []
     if phone:
         habits = habit_summary(phone)
-        out.append(f"🧭 Hábitos de {phone}: {habits or 'sin hábitos registrados'}")
+        out.append(f"🧭 Hábitos de {client_ref.label(phone)}: {habits or 'sin hábitos registrados'}")
     if rows:
         out.append("💲 Últimos precios de envío:")
         out.extend(f"• {method_label(r['method'])} ({r.get('option_name') or '-'}): {_money(r['price'])}"

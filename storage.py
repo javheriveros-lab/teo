@@ -654,11 +654,17 @@ def log_message(phone: str, role: str, content: str) -> None:
     genérica de ese medio en lugar de crear otra fila."""
     content = content if content is not None else ""
     with _connection() as conn:
-        last = conn.execute(
-            "SELECT id, role, content, (julianday('now') - julianday(created_at)) * 86400 AS age FROM conversations "
-            "WHERE substr(phone, -10) = ? AND phone NOT GLOB '*[^0-9]*' ORDER BY id DESC LIMIT 1",
-            (_digits10(phone),),
-        ).fetchone() if re.fullmatch(r"\d{10,}", phone or "") else None
+        if re.fullmatch(r"\d{10,}", phone or ""):
+            last = conn.execute(
+                "SELECT id, role, content, (julianday('now') - julianday(created_at)) * 86400 AS age FROM conversations "
+                "WHERE substr(phone, -10) = ? AND phone NOT GLOB '*[^0-9]*' ORDER BY id DESC LIMIT 1",
+                (_digits10(phone),),
+            ).fetchone()
+        else:   # llaves internas (staff:…, coach:…): misma regla anti-duplicado, por llave exacta
+            last = conn.execute(
+                "SELECT id, role, content, (julianday('now') - julianday(created_at)) * 86400 AS age FROM conversations "
+                "WHERE phone = ? ORDER BY id DESC LIMIT 1", (phone,),
+            ).fetchone()
         recent = last is not None and (last["age"] or 0) <= DEDUP_SECONDS
         if recent and role == "assistant" and last["role"] == "assistant" and last["content"] == content:
             return
@@ -3257,3 +3263,116 @@ def reset_team_tests(phone: str = None) -> int:
             return conn.execute(f"UPDATE staff_onboarding SET {reset} WHERE phone_last10 = ?",
                                 (_digits10(phone),)).rowcount
         return conn.execute(f"UPDATE staff_onboarding SET {reset}").rowcount
+
+
+def list_pending_quotes(limit: int = 10) -> list:
+    """Cotizaciones de envío esperando aprobación de Logística (la más reciente primero), con nombre del cliente."""
+    with _connection() as conn:
+        rows = conn.execute(
+            "SELECT o.id, o.phone, o.product, o.updated_at, c.name AS customer_name FROM orders o "
+            "LEFT JOIN customers c ON c.phone = o.phone "
+            "WHERE o.status = 'cotizacion_pendiente_aprobacion' ORDER BY o.updated_at DESC, o.id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Memoria unificada (memory.py): restauración de la ventana reciente y contexto operativo
+# ---------------------------------------------------------------------------
+
+def get_recent_turns(key: str, limit: int, hours: int, by_last10: bool = False) -> list:
+    """Últimos turnos de una memoria dentro de la ventana de tiempo, en orden cronológico. Con `by_last10` busca
+    el teléfono por sus últimos 10 dígitos (solo filas de contactos, nunca llaves internas)."""
+    if by_last10:
+        where, params = "substr(phone, -10) = ? AND phone NOT GLOB '*[^0-9]*'", [_digits10(key)]
+    else:
+        where, params = "phone = ?", [key]
+    with _connection() as conn:
+        rows = conn.execute(
+            f"SELECT role, content, created_at FROM conversations WHERE {where} "
+            f"AND created_at >= datetime('now', ?) ORDER BY id DESC LIMIT ?",
+            (*params, f"-{int(hours)} hours", int(limit)),
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def list_recent_orders(phone: str, limit: int = 3) -> list:
+    """Pedidos recientes del contacto (abiertos y cerrados), el más nuevo primero."""
+    with _connection() as conn:
+        rows = conn.execute("SELECT * FROM orders WHERE substr(phone, -10) = ? ORDER BY id DESC LIMIT ?",
+                            (_digits10(phone), limit)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_orders_in_review(limit: int = 10) -> list:
+    with _connection() as conn:
+        rows = conn.execute("SELECT id, phone, product, amount_expected, updated_at FROM orders "
+                            "WHERE status = 'en_revision' ORDER BY updated_at, id LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_open_shipping_requests(limit: int = 10) -> list:
+    with _connection() as conn:
+        rows = conn.execute("SELECT id, phone, product, shipping_request FROM orders WHERE status = 'cotizado' "
+                            "AND shipping_request IS NOT NULL AND shipping_request != '' ORDER BY id LIMIT ?",
+                            (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_pending_clinical_cases(limit: int = 5) -> list:
+    with _connection() as conn:
+        rows = conn.execute("SELECT id, phone, case_summary, created_at FROM clinical_escalations "
+                            "WHERE status = 'pendiente' ORDER BY id LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Referencias de cliente para Logística (client_ref.py): nombre y pedido, nunca el teléfono
+# ---------------------------------------------------------------------------
+
+def get_customer_by_last10(phone: str):
+    last10 = _digits10(phone)
+    if len(last10) < 10:
+        return None
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM customers WHERE substr(phone, -10) = ? AND name IS NOT NULL AND name != '' "
+                           "ORDER BY updated_at DESC LIMIT 1", (last10,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_open_orders(statuses: tuple, limit: int = 100) -> list:
+    placeholders = ",".join("?" * len(statuses))
+    with _connection() as conn:
+        rows = conn.execute(f"SELECT * FROM orders WHERE status IN ({placeholders}) ORDER BY id DESC LIMIT ?",
+                            (*statuses, limit)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def is_known_contact(last10: str) -> bool:
+    """¿Estos 10 dígitos son de un contacto que le escribió a TEO o tiene pedido/ficha? (para ocultarlo a Logística)."""
+    if len(last10 or "") != 10:
+        return False
+    with _connection() as conn:
+        for table in ("customers", "orders", "conversations"):
+            if conn.execute(f"SELECT 1 FROM {table} WHERE substr(phone, -10) = ? LIMIT 1", (last10,)).fetchone():
+                return True
+    return False
+
+
+def find_enrollments_by_name(name: str, limit: int = 5) -> list:
+    """Aspirantes con alta (abierta o reciente) por nombre: [{phone, name}]."""
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT phone, full_name AS name FROM enrollments WHERE phone IS NOT NULL AND phone != '' "
+            "AND full_name LIKE ? ORDER BY id DESC LIMIT ?", (f"%{(name or '').strip()}%", limit))]
+
+
+def list_named_contacts(limit: int = 2000) -> list:
+    """Contactos con nombre (fichas y aspirantes con alta), para buscar por nombre sin depender de acentos."""
+    with _connection() as conn:
+        rows = conn.execute(
+            "SELECT phone, name FROM customers WHERE name IS NOT NULL AND name != '' "
+            "UNION ALL SELECT phone, full_name AS name FROM enrollments WHERE phone IS NOT NULL AND phone != '' "
+            "AND full_name IS NOT NULL AND full_name != '' LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]

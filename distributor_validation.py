@@ -146,12 +146,13 @@ async def notify_sales_text(http_client, text: str) -> None:
         storage.log_message(_history_key(_sales_phone), "assistant", text)
 
 
-def compute_discount(public_amount: float, pct: float = None, explicit_amount: float = None):
+def compute_discount(public_amount: float, pct: float = None, explicit_amount: float = None, product: str = None):
     """Monto del producto con descuento. `explicit_amount` (cuando Belén da el monto final por
-    restricciones) tiene prioridad; si no, público × (1 − pct)."""
+    restricciones) tiene prioridad; si no, la Lista Empresario 2026 (45% o 30%) o público × (1 − pct)."""
     if explicit_amount is not None:
         return round(explicit_amount, 2)
-    return round(public_amount * (1 - pct / 100), 2)
+    import pricing
+    return pricing.discounted_amount(product, public_amount, pct)
 
 
 def client_price_message(order: dict, name: str = None) -> str:

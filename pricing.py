@@ -58,15 +58,19 @@ _COMBOS = {_normalize(k): v for k, v in COMBO_PRODUCTS.items()}
 NOT_IN_PRICE_LIST = ("coffee latte", "redu line")
 
 
-def _single_price(name: str):
-    """Precio de un producto suelto: coincidencia exacta o la clave más larga contenida."""
+def _lookup(table: dict, name: str):
+    """Valor de un producto suelto: coincidencia exacta o la clave más larga contenida."""
     norm = _normalize(name)
     if any(_normalize(excluded) in norm for excluded in NOT_IN_PRICE_LIST):
         return None
-    if norm in _PRICES:
-        return _PRICES[norm]
-    matches = [key for key in _PRICES if key and key in norm]
-    return _PRICES[max(matches, key=len)] if matches else None
+    if norm in table:
+        return table[norm]
+    matches = [key for key in table if key and key in norm]
+    return table[max(matches, key=len)] if matches else None
+
+
+def _single_price(name: str):
+    return _lookup(_PRICES, name)
 
 
 def quote_public_price(product_or_combo: str):
@@ -105,6 +109,86 @@ def enrollment_offer() -> dict:
 def member_price(public_amount: float, discount_pct: float = None) -> float:
     """Precio con el descuento de la ficha verificada (por defecto el estándar de socio)."""
     pct = MEMBER_DISCOUNT_PCT if discount_pct is None else discount_pct
+    return round(public_amount * (1 - pct / 100), 2)
+
+
+# --- Lista de Precios Empresario 2026 ---------------------------------------
+# (precio 45%, puntos 45%, precio 30%, puntos 30%) por producto, tal cual la lista oficial. Manda sobre el cálculo
+# público × (1 − %): en varias muestras de 60 ml la lista no coincide con el porcentaje exacto.
+DISTRIBUTOR_PRICES = {
+    "breathe strong": (129, 121, 164, 154),
+    "bisxantone": (300, 282, 382, 322),            # 1/2 litro
+    "bisxantone pet": (595, 557, 757, 709),
+    "bisxantone cristal": (677, 632, 862, 804),
+    "sheyck clorofila": (215, 202, 274, 257),
+    "sheyck clorofila max": (275, 258, 350, 329),
+    "cardio slim": (308, 288, 392, 368),
+    "dulce vida": (177, 165, 225, 210),
+    "je suis la vie": (750, 700, 955, 889),
+    "hecen mangosteen": (730, 681, 929, 866),
+    "mangosteen": (730, 681, 929, 866),
+    "renover shot": (200, 187, 255, 239),
+    "muestra de bisxantone": (42, 6, 59, 9),
+    "muestra de sheyck clorofila": (28, 6, 39, 9),
+    "muestra de cardio slim": (38, 6, 53, 9),
+    "muestra de mangosteen": (60, 11, 84, 15),
+    "biotic": (487, 84, 620, 106),
+    "colon light": (288, 278, 366, 353),
+    "colon ligth": (288, 278, 366, 353),
+    "control one": (340, 114, 432, 144),
+    "energy max": (305, 290, 388, 369),
+    "control fast": (236, 228, 300, 290),
+    "fiber tabs": (288, 278, 366, 353),
+    "memory kids": (303, 293, 385, 373),
+    "omega plus": (314, 97, 399, 123),
+    "sweet free": (288, 278, 366, 353),
+    "star bone": (395, 143, 502, 181),
+    "fiber balance": (313, 100, 398, 126),
+    "power milk": (210, 156, 267, 199),
+    "power shake": (241, 128, 306, 153),
+    "rica leche": (125, 11, 159, 14),
+    "star coffe": (231, 202, 294, 256),
+    "star coffee": (231, 202, 294, 256),
+    "super leche": (405, 115, 515, 144),
+    "super leche sin lactosa": (405, 115, 515, 144),
+    "shape maker": (392, 379, 498, 483),
+    "shape maker cafe": (392, 379, 498, 483),
+    "energy gel": (160, 154, 203, 196),
+    "magic gel": (172, 166, 218, 211),
+    "redu gel": (159, 153, 202, 195),
+}
+_DISTRIBUTOR = {_normalize(k): v for k, v in DISTRIBUTOR_PRICES.items()}
+DISTRIBUTOR_LEVELS = (45, 30)
+
+
+def quote_distributor_price(product_or_combo: str, pct: float):
+    """(total, puntos, [(producto, precio, puntos)]) de la Lista Empresario 2026 para el nivel 45% o 30%,
+    o None si el nivel no está en la lista o algún componente no se reconoce."""
+    if pct is None or float(pct) not in DISTRIBUTOR_LEVELS:
+        return None
+    col = 0 if float(pct) == 45 else 2
+    norm = _normalize(product_or_combo or "")
+    if not norm:
+        return None
+    products = None
+    for combo, items in sorted(_COMBOS.items(), key=lambda item: -len(item[0])):
+        if combo in norm:
+            products = items
+            break
+    rows = [(p.title(), _lookup(_DISTRIBUTOR, p)) for p in products] if products else \
+        [(product_or_combo.strip(), _lookup(_DISTRIBUTOR, norm))]
+    if any(row is None for _, row in rows):
+        return None
+    breakdown = [(name, row[col], row[col + 1]) for name, row in rows]
+    return sum(b[1] for b in breakdown), sum(b[2] for b in breakdown), breakdown
+
+
+def discounted_amount(product_or_combo: str, public_amount: float, pct: float) -> float:
+    """Precio con descuento: el de la Lista Empresario 2026 si el nivel (45% o 30%) y el producto están en ella;
+    si no, público × (1 − %)."""
+    listed = quote_distributor_price(product_or_combo, pct) if product_or_combo else None
+    if listed:
+        return float(listed[0])
     return round(public_amount * (1 - pct / 100), 2)
 
 

@@ -236,7 +236,11 @@ def _role_lines(phone) -> list:
         points = storage.list_waiting_points_requests()
         if points:
             lines.append("Consultas de puntos esperando tu respuesta: " + "; ".join(
-                f"#{p['id']} {p['phone']}" for p in points))
+                f"#{p['id']} {client_ref.label(p['phone'])}" for p in points))
+        commissions = storage.list_waiting_commission_requests()
+        if commissions:
+            lines.append("Consultas de comisiones esperando tu dato (las calcula el equipo; TEO no da cifras): " + "; ".join(
+                f"#{c['id']} {client_ref.label(c['phone'])}" for c in commissions))
     return lines
 
 

@@ -1,5 +1,7 @@
 import asyncio
 import contextvars
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -16,6 +18,7 @@ from fastapi.responses import PlainTextResponse
 from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
 import access_control
+import channel_config
 import client_ref
 import memory
 import conversation_review
@@ -45,6 +48,7 @@ from scheduler import (
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+channel_config.install_phone_masking()  # ningún log imprime teléfonos completos (LOG_MASK_PHONES=false lo apaga)
 logger = logging.getLogger("teo")
 
 # --- Configuración de entorno ---
@@ -52,16 +56,16 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID")
 WEBHOOK_VERIFY_TOKEN = os.environ.get("WEBHOOK_VERIFY_TOKEN")
+# App Secret de Meta (Meta for Developers > Tu App > Configuración > Básica). Si está definido, cada POST al
+# webhook debe traer una firma X-Hub-Signature-256 válida; así nadie puede hacerse pasar por un número del staff.
+WHATSAPP_APP_SECRET = os.environ.get("WHATSAPP_APP_SECRET")
 GRAPH_API_VERSION = os.environ.get("META_GRAPH_API_VERSION", "v21.0")
 
-for _name, _value in {
-    "OPENROUTER_API_KEY": OPENROUTER_API_KEY,
-    "WHATSAPP_TOKEN": WHATSAPP_TOKEN,
-    "PHONE_NUMBER_ID": PHONE_NUMBER_ID,
-    "WEBHOOK_VERIFY_TOKEN": WEBHOOK_VERIFY_TOKEN,
-}.items():
-    if not _value:
-        logger.warning("Variable de entorno '%s' no está configurada.", _name)
+# Resumen único al arrancar: requeridas vs. recomendadas, formatos inválidos y estado de la firma de Meta.
+# Nunca imprime valores secretos. Diagnóstico completo: python tools/teo_whatsapp.py env
+channel_config.log_startup_report(logger)
+if not WHATSAPP_APP_SECRET:
+    logger.warning("WHATSAPP_APP_SECRET no está configurada: el webhook acepta mensajes sin verificar la firma de Meta.")
 
 # Motor de IA: OpenRouter (compatible con la API de OpenAI) con modelo principal + respaldo
 # automático si el principal falla, se satura o se queda sin tokens.
@@ -616,6 +620,12 @@ más económicas para probar.
 - Bisxantone Coffee Latte y Redu Line NO vienen en la lista 2026: si preguntan por ellos, no des precio; ofrece \
 confirmar disponibilidad y precio con un asesor.
 - No inventes precios de productos que no estén en esta lista.
+- COMISIONES: las calcula el EQUIPO INTERNO. TÚ NUNCA calculas, estimas ni inventas montos de comisión (ni con \
+porcentajes ni con compras de su red). Si un distribuidor pregunta por SUS comisiones, usa `consultar_comisiones` \
+EN ESE MISMO turno y dile que el equipo interno las calcula y que ya consultaste a Belén; el dato le llega solo.
+- PRECIOS DE EMPRESARIO/DISTRIBUIDOR (Lista de Precios Empresario 2026, niveles 45% y 30%, con puntos): el sistema \
+los calcula y te los da en el resultado de la cotización cuando la ficha del cliente está verificada. Nunca des \
+precios de empresario a quien no tenga su ID verificado, ni los calcules tú.
 - Si el cliente pide la lista de precios completa o una imagen con los precios, usa `mostrar_lista_precios` EN ESE \
 MISMO turno (manda la imagen oficial 2026).
 
@@ -1554,6 +1564,22 @@ CATALOG_IMAGE_TOOL = {
     },
 }
 
+REQUEST_COMMISSIONS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "consultar_comisiones",
+        "description": (
+            "Úsala cuando un distribuidor pregunte por SUS comisiones (cuánto lleva, cuánto le toca, su corte). Las "
+            "comisiones las calcula el equipo interno: esta herramienta le pregunta a Belén y deja al distribuidor en "
+            "espera; cuando Belén responda, el dato le llega solo. Nunca calcules ni estimes comisiones tú."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"consulta": {"type": "string", "description": "Lo que preguntó el distribuidor."}},
+        },
+    },
+}
+
 PRICE_LIST_TOOL = {
     "type": "function",
     "function": {
@@ -1760,6 +1786,7 @@ ALL_TOOLS = [
     SHIPPING_ADDRESS_TOOL,
     CATALOG_IMAGE_TOOL,
     PRICE_LIST_TOOL,
+    REQUEST_COMMISSIONS_TOOL,
     PRODUCT_IMAGE_TOOL,
     PRODUCT_DETAIL_TOOL,
     HABITS_TOOL,
@@ -2115,7 +2142,7 @@ async def _validate_distributor_discount(
             return f"ERROR: el monto con descuento debe ser mayor a 0 y no mayor al precio público ({public:g})."
         discounted = distributor_validation.compute_discount(
             public, float(porcentaje) if porcentaje is not None else None,
-            float(monto_con_descuento) if monto_con_descuento is not None else None,
+            float(monto_con_descuento) if monto_con_descuento is not None else None, order.get("product"),
         )
         if porcentaje is None:
             porcentaje = round(100 * (1 - discounted / public), 1)
@@ -2219,9 +2246,90 @@ async def _forward_order_to_logistics(http_client: httpx.AsyncClient, order: dic
     await _send_whatsapp_image_by_id(http_client, LOGISTICS_PHONE_NUMBER, order.get("proof_media_id"), "Comprobante de pago")
 
 
+# Cotizaciones atoradas: una cotización sin pagar que no avanza no puede bloquear al cliente para siempre.
+QUOTE_STALE_HOURS = float(os.environ.get("QUOTE_STALE_HOURS", "12"))          # se cierra sola si no avanza
+QUOTE_REMINDER_MINUTES = float(os.environ.get("QUOTE_REMINDER_MINUTES", "30"))  # recordatorio a Armando
+QUOTE_MAX_REMINDERS = int(os.environ.get("QUOTE_MAX_REMINDERS", "3"))
+_CLOSED_QUOTE_NOTICE = {}          # teléfono (10 díg.) -> nota para el modelo en su siguiente turno
+
+
+async def _close_quote(http_client, order: dict, reason: str, client_note: str) -> bool:
+    """Cierra una cotización sin pagar; si estaba con Armando, le avisa que ya no la apruebe."""
+    if not storage.close_quote(order["id"], reason):
+        return False
+    team_hours.resolve(order["phone"], "logistica")
+    _CLOSED_QUOTE_NOTICE[re.sub(r"\D", "", order["phone"])[-10:]] = client_note
+    logger.info("Cotización %s de %s cerrada: %s", order["id"], memory.mask(order["phone"]), reason)
+    if order.get("status") == "cotizacion_pendiente_aprobacion" and http_client is not None:
+        try:
+            await delivery_learning.notify_team(
+                http_client, order["id"], "cotizacion_cerrada", "1",
+                f"ℹ️ La cotización de envío #{order['id']} de {client_ref.label(order)} se cerró ({reason}). Ya no "
+                f"hace falta aprobarla; si el cliente sigue interesado te llegará una nueva.")
+        except Exception:
+            logger.exception("No se pudo avisar el cierre de la cotización %s.", order["id"])
+    return True
+
+
+async def _expire_stale_quotes(http_client, phone: str = None) -> list:
+    """Cierra las cotizaciones sin pagar que llevan QUOTE_STALE_HOURS sin avanzar (de un cliente o de todos)."""
+    closed = []
+    for order in storage.list_stale_quotes(QUOTE_STALE_HOURS, phone):
+        note = (f"Su cotización anterior (#{order['id']}, {order.get('product') or 'pedido'}) se quedó sin avanzar y "
+                f"el sistema la cerró. Si sigue interesado, empieza una NUEVA con `iniciar_cotizacion` y pídele su "
+                f"ubicación otra vez; no le digas que sigue esperando a Logística.")
+        if await _close_quote(http_client, order, f"vencida: sin avance en {QUOTE_STALE_HOURS:g} h", note):
+            closed.append(order)
+    return closed
+
+
+async def _remind_pending_quotes(http_client) -> int:
+    """Recordatorio a Armando de cotizaciones que siguen esperando su aprobación (solo si está disponible)."""
+    if not team_hours.is_available(LOGISTICS_PHONE_NUMBER):
+        return 0
+    sent = 0
+    for order in storage.list_quotes_needing_reminder(QUOTE_REMINDER_MINUTES, QUOTE_MAX_REMINDERS):
+        number = storage.mark_quote_reminded(order["id"])
+        await delivery_learning.notify_team(
+            http_client, order["id"], "cotizacion_recordatorio", str(number),
+            f"⏰ Recordatorio ({number}/{QUOTE_MAX_REMINDERS}): la cotización de envío #{order['id']} de "
+            f"{client_ref.label(order)} ({order.get('product') or 'pedido'}) sigue esperando tu respuesta y el cliente "
+            f"está esperando sus opciones. EJEMPLO: \"aprobado #{order['id']}\" o \"aprobado #{order['id']}, precio "
+            f"final $350\".")
+        logger.info("Recordatorio %d de la cotización %s enviado a Logística.", number, order["id"])
+        sent += 1
+    return sent
+
+
+async def run_quote_watch_loop(http_client, check_seconds: int = 300) -> None:
+    logger.info("Loop de cotizaciones atoradas iniciado (recordatorio a los %g min, cierre a las %g h).",
+                QUOTE_REMINDER_MINUTES, QUOTE_STALE_HOURS)
+    while True:
+        try:
+            await _expire_stale_quotes(http_client)
+            await _remind_pending_quotes(http_client)
+        except Exception:
+            logger.exception("Error en el loop de cotizaciones atoradas.")
+        await asyncio.sleep(check_seconds)
+
+
+def _same_product(a: str, b: str) -> bool:
+    from product_images import _normalize
+    na, nb = _normalize(a or ""), _normalize(b or "")
+    return not na or not nb or na == nb or na in nb or nb in na
+
+
 async def _start_quote(sender_phone: str, producto: str = None, monto_producto: str = None, http_client=None,
                        **_ignored) -> str:
+    await _expire_stale_quotes(http_client, sender_phone)
     existing = storage.get_active_order(sender_phone)
+    if (existing and existing.get("kind", "pedido") == "pedido" and not existing.get("products_paid_at")
+            and existing.get("status") in ("cotizando", "cotizacion_pendiente_aprobacion", "cotizado")
+            and producto and not _same_product(producto, existing.get("product"))):
+        # Pidió otro producto: la cotización anterior (sin pagar) se reemplaza en vez de bloquearlo.
+        await _close_quote(http_client, existing, f"reemplazada por una nueva cotización de {producto}", "")
+        _CLOSED_QUOTE_NOTICE.pop(re.sub(r"\D", "", sender_phone)[-10:], None)
+        existing = storage.get_active_order(sender_phone)
     if existing and existing.get("kind") == "regalo_inscripcion":
         member = storage.get_verified_profile(sender_phone)
         official = pricing.quote_public_price(producto)
@@ -2230,7 +2338,7 @@ async def _start_quote(sender_phone: str, producto: str = None, monto_producto: 
             pct = member.get("member_discount_pct") or pricing.MEMBER_DISCOUNT_PCT
             price_info = (
                 f" Si pregunta el precio, con su {pct:g}% de socio {producto} le queda en "
-                f"{distributor_validation.money(distributor_validation.compute_discount(official[0], pct))} "
+                f"{distributor_validation.money(distributor_validation.compute_discount(official[0], pct, product=producto))} "
                 f"(precio público {distributor_validation.money(official[0])})."
             )
         return (
@@ -2275,7 +2383,9 @@ async def _start_quote(sender_phone: str, producto: str = None, monto_producto: 
         )
     elif member and public_value:
         pct = member["member_discount_pct"]
-        member_amount = distributor_validation.compute_discount(public_value, pct)
+        member_amount = distributor_validation.compute_discount(public_value, pct, product=producto)
+        listed = pricing.quote_distributor_price(producto, pct)
+        points_text = f" y suma {listed[1]:,} puntos" if listed else ""
         label = member.get("empresario_id") or f"SOCIO-TEO-{member.get('member_enrollment_id')}"
         storage.request_distributor_discount(order_id, label)
         storage.resolve_distributor_discount(order_id, True, pct, "general",
@@ -2284,7 +2394,8 @@ async def _start_quote(sender_phone: str, producto: str = None, monto_producto: 
         kind = "SOCIO ACTIVO" if member.get("member_since") else "DISTRIBUIDOR con ID verificado"
         price_note += (
             f" Es {kind}: ya se le aplicó automáticamente su {pct:g}%; su producto queda en "
-            f"{distributor_validation.money(member_amount)} (precio público {monto_producto}). Díselo con claridad y NO "
+            f"{distributor_validation.money(member_amount)}{points_text} (precio público {monto_producto}, Lista de Precios "
+            f"Empresario 2026). Díselo con claridad y NO "
             f"le preguntes por su ID de empresario."
         )
     if not team_hours.is_business_hours() and official:
@@ -3040,6 +3151,26 @@ ANSWER_POINTS_TOOL = {
             "type": "object",
             "properties": {
                 "telefono": {"type": "string", "description": "Teléfono o nombre del distribuidor, si lo menciona."},
+                "respuesta": {"type": "string", "description": "Lo que Belén indicó para el distribuidor, EXACTO, sin cambiarlo."},
+            },
+            "required": ["respuesta"],
+        },
+    },
+}
+
+ANSWER_COMMISSIONS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "responder_comisiones_distribuidor",
+        "description": (
+            "Cuando Belén da el dato de comisiones de un distribuidor que preguntó por ellas (TEO se la pasó antes), "
+            "reenvía su respuesta al distribuidor TAL CUAL y cierra la espera. Las comisiones las calcula el equipo "
+            "interno: nunca calcules ni completes cifras. Si solo hay una consulta pendiente, el nombre es opcional."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "telefono": {"type": "string", "description": "Nombre del distribuidor o número de consulta (#), si lo menciona."},
                 "respuesta": {"type": "string", "description": "Lo que Belén indicó para el distribuidor, EXACTO, sin cambiarlo."},
             },
             "required": ["respuesta"],
@@ -3891,13 +4022,18 @@ async def _handle_belen_message(http_client: httpx.AsyncClient, sender_phone: st
         async def _answer_points(http, **kw):
             return await belen_relay.answer_points(http, answered_by=sender_phone, **kw)
 
+        async def _answer_commissions(http, **kw):
+            return await belen_relay.answer_commissions(http, answered_by=sender_phone, **kw)
+
         reply = await sales_coach.reply_to(
             http_client, sender_phone, user_text, extra_context=memory.staff_context(sender_phone, False),
             extra_tools=[CONFIRM_ENROLLMENT_TOOL, VALIDATE_DISCOUNT_TOOL, LIST_PENDING_DISCOUNTS_TOOL,
-                         REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL, ANSWER_POINTS_TOOL, *review_tools],
+                         REVIEW_ENROLLMENT_TOOL, SET_COMMISSION_TOOL, ANSWER_POINTS_TOOL, ANSWER_COMMISSIONS_TOOL,
+                         *review_tools],
             extra_dispatch={name: _with_staff_refs(name, fn) for name, fn in {
                 **review_dispatch,
                 "responder_puntos_distribuidor": _answer_points,
+                "responder_comisiones_distribuidor": _answer_commissions,
                 "confirmar_inscripcion": _confirm_enrollment,
                 "revisar_alta_socio": _review_handler_for_belen(sender_phone),
                 "fijar_comision_lider": network_commissions.set_leader_commission,
@@ -4474,6 +4610,7 @@ async def lifespan(app: FastAPI):
     app.state.discount_task = asyncio.create_task(distributor_validation.run_reminder_loop(app.state.http_client))
     app.state.commission_task = asyncio.create_task(network_commissions.run_commission_loop(app.state.http_client))
     app.state.hours_task = asyncio.create_task(team_hours.run_hours_loop(app.state.http_client))
+    app.state.quote_watch_task = asyncio.create_task(run_quote_watch_loop(app.state.http_client))
     app.state.coach_task = asyncio.create_task(
         sales_coach.run_coach_loop(
             app.state.http_client, WHATSAPP_API_URL, WHATSAPP_TOKEN, SALES_PHONE_NUMBER,
@@ -4490,6 +4627,7 @@ async def lifespan(app: FastAPI):
     app.state.discount_task.cancel()
     app.state.commission_task.cancel()
     app.state.hours_task.cancel()
+    app.state.quote_watch_task.cancel()
     await app.state.http_client.aclose()
 
 
@@ -4509,12 +4647,20 @@ async def verify_webhook(request: Request):
     token = params.get("hub.verify_token")
     challenge = params.get("hub.challenge")
 
-    if mode == "subscribe" and token == WEBHOOK_VERIFY_TOKEN:
+    if mode == "subscribe" and WEBHOOK_VERIFY_TOKEN and token == WEBHOOK_VERIFY_TOKEN:
         logger.info("Webhook verificado correctamente por Meta.")
         return PlainTextResponse(content=challenge, status_code=200)
 
     logger.warning("Intento de verificación de webhook fallido (mode=%s).", mode)
     return PlainTextResponse(content="Verificación fallida", status_code=403)
+
+
+def _valid_meta_signature(raw: bytes, header: str | None) -> bool:
+    """Compara X-Hub-Signature-256 (sha256=<hex>) con el HMAC del cuerpo crudo usando el App Secret."""
+    if not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(WHATSAPP_APP_SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header[len("sha256="):])
 
 
 @app.post("/webhook")
@@ -4524,9 +4670,13 @@ async def receive_message(request: Request, background_tasks: BackgroundTasks):
     Meta reintenta la entrega si el webhook tarda o no responde 200, así que el
     procesamiento (Groq + envío a WhatsApp) nunca debe bloquear esta respuesta.
     """
+    raw = await request.body()
+    if WHATSAPP_APP_SECRET and not _valid_meta_signature(raw, request.headers.get("X-Hub-Signature-256")):
+        logger.warning("POST al webhook con firma de Meta inválida o ausente; se descarta.")
+        return PlainTextResponse(content="Firma inválida", status_code=403)
     try:
-        body = await request.json()
-    except Exception:
+        body = json.loads(raw)
+    except ValueError:
         logger.warning("Payload de webhook no es JSON válido.")
         return {"status": "ignored"}
 
@@ -4563,7 +4713,11 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
 
     messages = value.get("messages")
     if not messages:
-        logger.info("Evento de webhook sin 'messages' (probable status callback): %s", value)
+        # Solo el resumen (sent/delivered/read/failed); los fallos de entrega se registran aparte, con su código.
+        summary, delivery_errors = channel_config.summarize_statuses(value.get("statuses"))
+        logger.info("Aviso de estado de WhatsApp: %s", summary)
+        for error in delivery_errors:
+            logger.warning("Entrega fallida en WhatsApp: %s", error)
         for status in value.get("statuses") or []:
             try:
                 await enrollment_flow.on_message_status(http_client, status)
@@ -4887,6 +5041,10 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
     storage.log_message(sender_phone, "user", user_text)
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    try:
+        await _expire_stale_quotes(http_client, sender_phone)
+    except Exception:
+        logger.exception("No se pudieron revisar las cotizaciones vencidas de %s.", sender_phone)
     stage_note = _customer_stage_note(sender_phone)
     if stage_note:
         messages.append({"role": "system", "content": stage_note})
@@ -5006,6 +5164,8 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
         return await _send_catalog_infographic(http_client, sender_phone, **args)
     if name == "mostrar_lista_precios":
         return await _send_price_list(http_client, sender_phone)
+    if name == "consultar_comisiones":
+        return await belen_relay.request_commissions(http_client, sender_phone, **args)
     if name == "mostrar_imagen_producto":
         return await _send_product_image(http_client, sender_phone, **args)
     if name == "obtener_detalle_producto":
@@ -5301,6 +5461,7 @@ async def _get_habits_for_customer(**_ignored) -> str:
 
 
 PRICE_LIST_IMAGE = Path(__file__).parent / "product_images" / "lista_precios_2026.png"
+DISTRIBUTOR_PRICE_LIST_IMAGE = Path(__file__).parent / "product_images" / "lista_precios_distribuidor_2026.jpg"
 
 
 async def _send_price_list(http_client: httpx.AsyncClient, sender_phone: str, **_ignored) -> str:
@@ -5314,6 +5475,17 @@ async def _send_price_list(http_client: httpx.AsyncClient, sender_phone: str, **
                                         "image/png", "📋 Lista de Precios Público 2026 — I'AM")
     if not sent:
         return "ERROR: no se pudo enviar la imagen; dale los precios que pida en texto."
+    if storage.get_verified_profile(sender_phone):
+        try:
+            dist_bytes = DISTRIBUTOR_PRICE_LIST_IMAGE.read_bytes()
+        except OSError:
+            logger.exception("No se encontró la imagen de la lista de empresario (%s).", DISTRIBUTOR_PRICE_LIST_IMAGE)
+        else:
+            if await _upload_and_send_image(http_client, sender_phone, dist_bytes, "lista_precios_empresario_2026.jpg",
+                                            "image/jpeg", "💼 Lista de Precios Empresario 2026 — I'AM (45% y 30%, con puntos)"):
+                return ("OK: ya se le enviaron la Lista de Precios Público 2026 y la Lista de Precios Empresario 2026 "
+                        "(sus precios con 45% y 30% y los puntos de cada producto). Dile en una línea que ahí están y "
+                        "pregúntale qué producto o combo le interesa; no repitas las listas en texto.")
     return ("OK: ya se le envió la imagen de la Lista de Precios Público 2026. Dile en una línea que ahí están todos "
             "los precios y pregúntale qué producto o combo le interesa; no repitas la lista en texto.")
 
@@ -5541,6 +5713,9 @@ def _customer_stage_note(sender_phone: str):
     """Estado del cliente en el embudo (desde la BD) para que TEO siga el paso correcto aunque la
     memoria de la conversación se haya reiniciado."""
     notes = []
+    closed_note = _CLOSED_QUOTE_NOTICE.pop(re.sub(r"\D", "", sender_phone)[-10:], None)
+    if closed_note:
+        notes.append(closed_note)
     order = storage.get_active_order(sender_phone)
     latest = storage.get_latest_authorized_order(sender_phone)
     customer = storage.get_customer(sender_phone) or {}

@@ -782,6 +782,49 @@ def mark_quote_pending_approval(order_id: int) -> None:
         )
 
 
+# Cotizaciones que se pueden cerrar sin perder dinero: aún sin pagar nada (ni compra fuera de horario pagada,
+# ni regalo de inscripción).
+_UNPAID_QUOTE_FILTER = ("status IN ('cotizando', 'cotizacion_pendiente_aprobacion', 'cotizado') "
+                        "AND COALESCE(kind, 'pedido') = 'pedido' AND products_paid_at IS NULL")
+
+
+def list_stale_quotes(hours: float, phone: str = None) -> list:
+    """Cotizaciones sin pagar que no avanzan desde hace `hours` horas (de un teléfono o de todos)."""
+    sql = (f"SELECT * FROM orders WHERE {_UNPAID_QUOTE_FILTER} "
+           f"AND updated_at <= datetime('now', ?)")
+    params = [f"-{float(hours)} hours"]
+    if phone:
+        sql += " AND substr(phone, -10) = ?"
+        params.append(_digits10(phone))
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(sql + " ORDER BY id", params)]
+
+
+def close_quote(order_id: int, reason: str) -> bool:
+    """Cierra una cotización sin pagar (vencida o reemplazada). Devuelve False si ya avanzó o se cerró."""
+    with _connection() as conn:
+        cur = conn.execute(f"UPDATE orders SET status = 'rechazado', rejection_reason = ?, "
+                           f"updated_at = CURRENT_TIMESTAMP WHERE id = ? AND {_UNPAID_QUOTE_FILTER}",
+                           (reason, order_id))
+        return cur.rowcount > 0
+
+
+def list_quotes_needing_reminder(minutes: float, max_reminders: int) -> list:
+    """Cotizaciones esperando aprobación de Logística sin respuesta desde hace `minutes` minutos."""
+    with _connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM orders WHERE status = 'cotizacion_pendiente_aprobacion' AND quote_reminders < ? "
+            "AND COALESCE(quote_reminded_at, updated_at) <= datetime('now', ?) ORDER BY id",
+            (max_reminders, f"-{float(minutes)} minutes"))]
+
+
+def mark_quote_reminded(order_id: int) -> int:
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET quote_reminders = quote_reminders + 1, quote_reminded_at = CURRENT_TIMESTAMP "
+                     "WHERE id = ?", (order_id,))
+        return conn.execute("SELECT quote_reminders FROM orders WHERE id = ?", (order_id,)).fetchone()[0]
+
+
 def approve_quote(phone: str, options_json_override: str = None) -> dict:
     """El número de cotización le da luz verde (Etapa 1). Si ajustó el precio, se le pasa el
     nuevo `shipping_options_json` ya recalculado; si no, se conserva el cálculo original."""
@@ -2737,6 +2780,9 @@ def _init_delivery_tables(conn) -> None:
         _ensure_column(conn, "orders", column, ddl)
     for column in ("carrier", "state", "postal_code"):
         _ensure_column(conn, "shipping_price_history", column, f"{column} TEXT")
+    # Recordatorios a Logística de cotizaciones sin respuesta (no tocan updated_at)
+    _ensure_column(conn, "orders", "quote_reminders", "quote_reminders INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "orders", "quote_reminded_at", "quote_reminded_at TEXT")
 
 
 def claim_staff_notice(order_id: int, kind: str, notice_key: str, recipient: str) -> bool:
@@ -3092,6 +3138,8 @@ def _init_belen_relay(conn) -> None:
         )
         """
     )
+    # Consultas de distribuidores que responde Belén: "puntos" o "comisiones" (las comisiones las calcula el equipo).
+    _ensure_column(conn, "points_requests", "topic", "topic TEXT NOT NULL DEFAULT 'puntos'")
 
 
 def create_remission(media_id: str, caption: str, sent_by: str) -> int:
@@ -3159,23 +3207,36 @@ def get_wait_ticket(ticket_id: int):
         return dict(row) if row else None
 
 
-def create_points_request(phone: str, question: str) -> int:
+def create_points_request(phone: str, question: str, topic: str = "puntos") -> int:
     with _connection() as conn:
-        return conn.execute("INSERT INTO points_requests (phone, question) VALUES (?, ?)",
-                            (phone, question)).lastrowid
+        return conn.execute("INSERT INTO points_requests (phone, question, topic) VALUES (?, ?, ?)",
+                            (phone, question, topic)).lastrowid
 
 
-def get_waiting_points_request(phone: str):
+def get_waiting_points_request(phone: str, topic: str = "puntos"):
     with _connection() as conn:
         row = conn.execute("SELECT * FROM points_requests WHERE substr(phone, -10) = ? AND status = 'esperando' "
-                           "ORDER BY id DESC LIMIT 1", (_digits10(phone),)).fetchone()
+                           "AND topic = ? ORDER BY id DESC LIMIT 1", (_digits10(phone), topic)).fetchone()
         return dict(row) if row else None
 
 
-def list_waiting_points_requests() -> list:
+def list_waiting_points_requests(topic: str = "puntos") -> list:
     with _connection() as conn:
         return [dict(r) for r in conn.execute(
-            "SELECT * FROM points_requests WHERE status = 'esperando' ORDER BY id")]
+            "SELECT * FROM points_requests WHERE status = 'esperando' AND topic = ? ORDER BY id", (topic,))]
+
+
+# Consultas de comisiones: misma mecánica que puntos (espera del distribuidor → Belén responde → se le reenvía).
+def create_commission_request(phone: str, question: str) -> int:
+    return create_points_request(phone, question, "comisiones")
+
+
+def get_waiting_commission_request(phone: str):
+    return get_waiting_points_request(phone, "comisiones")
+
+
+def list_waiting_commission_requests() -> list:
+    return list_waiting_points_requests("comisiones")
 
 
 def answer_points_request(request_id: int, answer: str, answered_by: str) -> None:

@@ -6,6 +6,8 @@
    opciones) y la manda en cuanto Belén responda.
 2. Puntos: un distribuidor pregunta "¿cuántos puntos tengo?". TEO NO inventa cifras ni llama al modelo: lo pone en
    espera, le pregunta a Belén y, cuando ella responde, le reenvía su respuesta al distribuidor.
+3. Comisiones: las calcula el EQUIPO INTERNO, nunca TEO. Si un distribuidor pregunta "¿cuántas comisiones tengo?", TEO
+   le explica eso, lo deja en espera, le pregunta a Belén y le reenvía el dato exacto que ella dé.
 """
 import logging
 import re
@@ -33,6 +35,40 @@ POINTS_PATTERN = re.compile(
     r"(cuantos|cuantas|cuanto)\s+puntos|mis\s+puntos|puntos\s+(tengo|llevo|acumul)|mi\s+puntaje|"
     r"(saldo|estado)\s+de\s+(mis\s+)?puntos|puntos\s+que\s+(tengo|llevo)")
 ANSWER_PREFIX = re.compile(r"^\s*puntos\b\s*(?:de\s+)?(?P<who>[^:\-–]*?)\s*[:\-–]\s*(?P<answer>.+)$", re.S | re.I)
+
+_COMM = r"comision(?:es)?"
+COMMISSION_PATTERN = re.compile(
+    rf"(cuant[oa]s?|que)\s+(de\s+)?{_COMM}\s+(tengo|llevo|me\s+toca|me\s+corresponde|gane|he\s+ganado|voy|junte)|"
+    rf"\bmis\s+{_COMM}|\bmi\s+{_COMM}|"
+    rf"(cuanto|que)\s+me\s+(toca|corresponde|va\s+a\s+tocar|toco)\s+(de\s+)?{_COMM}|"
+    rf"{_COMM}\s+(tengo|llevo|me\s+toca|me\s+corresponde|acumul|gane|he\s+ganado)|"
+    rf"(saldo|estado|reporte|monto)\s+de\s+(mis\s+)?{_COMM}|"
+    rf"cuanto\s+(gane|llevo|he\s+ganado)\s+(de|en)\s+{_COMM}")
+COMMISSION_ANSWER_PREFIX = re.compile(
+    r"^\s*comisi[oó]n(?:es)?\b\s*(?:de\s+)?(?P<who>[^:\-–]*?)\s*[:\-–]\s*(?P<answer>.+)$", re.S | re.I)
+
+# Qué cambia entre una consulta de puntos y una de comisiones.
+TOPICS = {
+    "puntos": {
+        "word": "puntos", "icon": "🔢", "title": "Consulta de puntos",
+        "example": "1,250", "confirmed": "📊 Belén me confirmó tus puntos:",
+        "client_new": "¡Claro{first}! 🙌 Estoy consultando tus puntos con Belén{when} y en cuanto me los pase te los "
+                      "envío por aquí.",
+        "client_waiting": "Sigo esperando tu puntaje con Belén{first} 🙌 En cuanto me lo pase te lo envío por aquí.",
+    },
+    "comisiones": {
+        "word": "comisiones", "icon": "💸", "title": "Consulta de comisiones",
+        "example": "$1,250 del corte del 14", "confirmed": "💸 Belén me confirmó tus comisiones:",
+        "client_new": "¡Claro{first}! 🙌 Las comisiones las calcula nuestro equipo interno, así que ya le pregunté a "
+                      "Belén{when} para darte el dato correcto. En cuanto me lo pase te lo envío por aquí.",
+        "client_waiting": "Sigo esperando el dato de tus comisiones con Belén{first} 🙌 Las calcula el equipo interno "
+                          "y en cuanto me lo pase te lo envío por aquí.",
+    },
+}
+
+
+def _waiting(topic: str) -> list:
+    return storage.list_waiting_points_requests(topic)
 
 
 def configure(**kwargs) -> None:
@@ -173,48 +209,90 @@ def is_points_question(text: str) -> bool:
     return bool(POINTS_PATTERN.search(_norm(text)))
 
 
+def is_commission_question(text: str) -> bool:
+    return bool(COMMISSION_PATTERN.search(_norm(text)))
+
+
+def _first_name(phone: str) -> str:
+    first = _name(phone).split(" ")[0]
+    return "" if first == "sin" else f", {first}"
+
+
+async def open_request(http_client, phone: str, text: str, topic: str, notify_client: bool = True):
+    """Deja al distribuidor en espera y le pregunta a Belén. Devuelve (id, ya_existía)."""
+    cfg = TOPICS[topic]
+    first = _first_name(phone)
+    waiting = storage.get_waiting_points_request(phone, topic)
+    if waiting:
+        if notify_client:
+            await _cfg["say_to_client"](http_client, phone, cfg["client_waiting"].format(first=first))
+        return waiting["id"], True
+    request_id = storage.create_points_request(phone, text, topic)
+    when = "" if _cfg["sales_available"]() else f" (Belén retoma {_cfg['sales_resume_text']()})"
+    if notify_client:
+        await _cfg["say_to_client"](http_client, phone, cfg["client_new"].format(first=first, when=when))
+    pending = _waiting(topic)
+    who = _name(phone) if _name(phone) and _name(phone) != "sin nombre" else f"#{request_id}"
+    word, example = cfg["word"], cfg["example"]
+    shortcut = (f"Respóndeme con sus {word} o tu mensaje. EJEMPLO: \"{word}: {example}\"" if len(pending) == 1
+                else f"Hay varias consultas: respóndeme con su nombre. EJEMPLO: \"{word} de {who}: {example}\"")
+    extra = ("\nLas comisiones las calcula el equipo interno: TEO no le dio ninguna cifra, espera tu dato."
+             if topic == "comisiones" else "")
+    await _cfg["send_text"](http_client, _cfg["sales_phone"],
+                            f"{cfg['icon']} {cfg['title']} #{request_id}\nDistribuidor: {_label(phone)}\n"
+                            f"Preguntó: «{text.strip()}»{extra}\n\n{shortcut} y se lo reenvío tal cual.")
+    logger.info("%s %s de %s enviada a Belén.", cfg["title"], request_id, phone)
+    return request_id, False
+
+
 async def maybe_points_request(http_client, phone: str, text: str) -> bool:
-    """Si un distribuidor pregunta por sus puntos, lo pone en espera y le pregunta a Belén (sin el modelo).
-    Devuelve True si el mensaje quedó atendido."""
-    if not is_points_question(text) or not _cfg["is_distributor"](phone):
+    """Si un distribuidor pregunta por sus puntos o sus comisiones, lo pone en espera y le pregunta a Belén (sin el
+    modelo). Devuelve True si el mensaje quedó atendido."""
+    if is_commission_question(text):
+        topic = "comisiones"
+    elif is_points_question(text):
+        topic = "puntos"
+    else:
+        return False
+    if not _cfg["is_distributor"](phone):
         return False
     storage.log_message(phone, "user", text)
-    first = _name(phone).split(" ")[0]
-    first = "" if first == "sin" else f", {first}"
-    waiting = storage.get_waiting_points_request(phone)
-    if waiting:
-        await _cfg["say_to_client"](http_client, phone,
-                                    f"Sigo esperando tu puntaje con Belén{first} 🙌 En cuanto me lo pase te lo envío por aquí.")
-        return True
-    request_id = storage.create_points_request(phone, text)
-    when = "" if _cfg["sales_available"]() else f" (Belén retoma {_cfg['sales_resume_text']()})"
-    await _cfg["say_to_client"](http_client, phone,
-                                f"¡Claro{first}! 🙌 Estoy consultando tus puntos con Belén{when} y en cuanto me los pase "
-                                f"te los envío por aquí.")
-    pending = storage.list_waiting_points_requests()
-    who = _name(phone) if _name(phone) and _name(phone) != "sin nombre" else f"#{request_id}"
-    shortcut = ("Respóndeme con sus puntos o tu mensaje. EJEMPLO: \"puntos: 1,250\"" if len(pending) == 1
-                else f"Hay varias consultas: respóndeme con su nombre. EJEMPLO: \"puntos de {who}: 1,250\"")
-    await _cfg["send_text"](http_client, _cfg["sales_phone"],
-                            f"🔢 Consulta de puntos #{request_id}\nDistribuidor: {_label(phone)}\n"
-                            f"Preguntó: «{text.strip()}»\n\n{shortcut} y se lo reenvío tal cual.")
-    logger.info("Consulta de puntos %s de %s enviada a Belén.", request_id, phone)
+    await open_request(http_client, phone, text, topic)
     return True
 
 
-async def answer_points(http_client, telefono: str = None, respuesta: str = None, answered_by: str = None,
-                        **_ignored) -> str:
-    """Belén responde una consulta de puntos: se reenvía al distribuidor y se cierra la espera."""
+async def request_commissions(http_client, phone: str, consulta: str = None, **_ignored) -> str:
+    """Herramienta del modelo (conversación del distribuidor) cuando la pregunta no la atrapó el filtro."""
+    if not _cfg["is_distributor"](phone):
+        return ("ERROR: este contacto no es distribuidor registrado. Explícale que las comisiones son para "
+                "distribuidores con red, que las calcula el equipo interno, y NO des ninguna cifra.")
+    _id, existed = await open_request(http_client, phone, consulta or "Consulta de comisiones", "comisiones",
+                                      notify_client=False)
+    when = "" if _cfg["sales_available"]() else f" (Belén retoma {_cfg['sales_resume_text']()})"
+    return (("OK: ya estaba consultado con Belén. " if existed else "OK: ya se le preguntó a Belén. ")
+            + f"Dile en una o dos líneas que las comisiones las calcula el equipo interno, que ya consultaste a "
+              f"Belén{when} y que en cuanto te pase el dato correcto se lo envías por aquí. NO des ni estimes cifras.")
+
+
+async def answer_request(http_client, topic: str, telefono: str = None, respuesta: str = None,
+                         answered_by: str = None, strict_who: bool = False) -> str:
+    """Belén responde una consulta: se reenvía al distribuidor tal cual y se cierra la espera.
+    Con `strict_who`, si no se reconoce a quién va dirigida devuelve None (para no robarle mensajes al modelo)."""
+    cfg = TOPICS[topic]
+    word = cfg["word"]
     answer = (respuesta or "").strip()
     if not answer:
-        return "Dime qué le respondo (sus puntos o tu mensaje)."
-    pending = storage.list_waiting_points_requests()
+        return f"Dime qué le respondo (sus {word} o tu mensaje)."
+    pending = _waiting(topic)
     if not pending:
-        return "No hay consultas de puntos pendientes."
+        return f"No hay consultas de {word} pendientes."
     request = None
     if telefono:
+        ref = telefono.strip().lstrip("#")
         digits = _last10(telefono)
-        if len(digits) == 10:
+        if ref.isdigit() and len(ref) < 7:
+            request = next((r for r in pending if str(r["id"]) == ref), None)
+        elif len(digits) == 10:
             request = next((r for r in pending if _last10(r["phone"]) == digits), None)
         else:
             matches = [r for r in pending if _norm(telefono).strip() in _norm(_name(r["phone"]))]
@@ -222,20 +300,33 @@ async def answer_points(http_client, telefono: str = None, respuesta: str = None
     elif len(pending) == 1:
         request = pending[0]
     if not request:
+        if strict_who:
+            return None
         return ("¿De quién es? Hay varias consultas pendientes:\n"
-                + "\n".join(f"• {_label(r['phone'])}: «{r['question']}»" for r in pending)
-                + "\nRespóndeme: \"puntos <teléfono>: <respuesta>\".")
-    text = f"📊 Belén me confirmó tus puntos:\n\n{answer}"
+                + "\n".join(f"• #{r['id']} {_label(r['phone'])}: «{r['question']}»" for r in pending)
+                + f"\nRespóndeme con su nombre. EJEMPLO: \"{word} de Marta: {cfg['example']}\".")
+    text = f"{cfg['confirmed']}\n\n{answer}"
     if not await _cfg["send_text_ok"](http_client, request["phone"], text):
         return (f"⚠️ No pude enviarle la respuesta a {_label(request['phone'])} (WhatsApp no la aceptó; si no ha escrito "
                 f"en 24 h no se le puede mandar texto). La consulta sigue pendiente.")
     storage.log_message(request["phone"], "assistant", text)
     storage.answer_points_request(request["id"], answer, answered_by)
-    return f"✅ Le envié su respuesta de puntos a {_label(request['phone'])}."
+    logger.info("%s %s respondida y reenviada al distribuidor.", cfg["title"], request["id"])
+    return f"✅ Le envié su respuesta de {word} a {_label(request['phone'])}."
+
+
+async def answer_points(http_client, telefono: str = None, respuesta: str = None, answered_by: str = None,
+                        **_ignored) -> str:
+    return await answer_request(http_client, "puntos", telefono, respuesta, answered_by)
+
+
+async def answer_commissions(http_client, telefono: str = None, respuesta: str = None, answered_by: str = None,
+                             **_ignored) -> str:
+    return await answer_request(http_client, "comisiones", telefono, respuesta, answered_by)
 
 
 async def on_belen_text(http_client, belen_phone: str, text: str) -> bool:
-    """Respuestas de Belén que TEO resuelve sin el modelo: cliente de una remisión pendiente o puntos.
+    """Respuestas de Belén que TEO resuelve sin el modelo: cliente de una remisión pendiente, puntos o comisiones.
     Devuelve True si el mensaje quedó atendido."""
     pending = storage.list_waiting_points_requests()
     match = ANSWER_PREFIX.match(text or "")
@@ -247,6 +338,16 @@ async def on_belen_text(http_client, belen_phone: str, text: str) -> bool:
         result = await answer_points(http_client, None, text, belen_phone)
         await _cfg["send_text"](http_client, belen_phone, result)
         return True
+    # Comisiones: "comisiones: $1,250" o "comisión de Marta: $1,250". "comisión de Laura 10%" (sin dos puntos) sigue
+    # siendo fijar el % de un líder, y si el nombre no es de una consulta pendiente, lo atiende el modelo.
+    commission_pending = _waiting("comisiones")
+    match = COMMISSION_ANSWER_PREFIX.match(text or "")
+    if commission_pending and match:
+        result = await answer_request(http_client, "comisiones", match.group("who").strip() or None,
+                                      match.group("answer"), belen_phone, strict_who=True)
+        if result is not None:
+            await _cfg["send_text"](http_client, belen_phone, result)
+            return True
     remission = storage.get_pending_remission()
     looks_like_answer = len((text or "").strip()) <= 60 or re.search(r"\d|iam", _norm(text))
     if remission and looks_like_answer:

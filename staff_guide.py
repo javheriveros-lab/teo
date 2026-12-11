@@ -29,6 +29,9 @@ ROLE_GUIDES = {
         "🆕 *Altas de socios:* aprueba con su ID de empresario y %, pide nuevas fotos o rechaza; avísame cuando "
         "una inscripción quede lista.",
         "💸 *Comisiones:* fija el % de cada líder. EJEMPLO: \"comisión de Laura 10%\".",
+        "🧮 *Consultas de comisiones:* las comisiones las calcula el equipo interno (yo nunca doy cifras). Cuando un "
+        "distribuidor pregunte por las suyas te aviso; respóndeme con el dato correcto y se lo envío tal cual. "
+        "EJEMPLO: \"comisiones: $1,250 del corte del 14\" (si hay varias: \"comisiones de Marta: $1,250\").",
         "📄 *Remisiones:* mándame la foto de la remisión con el nombre del cliente en el pie y se la reenvío al "
         "cliente y a Araceli. EJEMPLO de pie: \"remisión de Marta López\".",
         "🔢 *Puntos de distribuidores:* cuando un distribuidor pregunte por sus puntos te aviso; respóndeme con sus "

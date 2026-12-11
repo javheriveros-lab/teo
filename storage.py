@@ -2420,11 +2420,13 @@ def end_break(break_id: int, ended_at: str) -> None:
         conn.execute("UPDATE staff_breaks SET ended_at = ? WHERE id = ? AND ended_at IS NULL", (ended_at, break_id))
 
 
-def hold_message(to_phone: str, kind: str, payload: str, created_at: str) -> int:
+def hold_message(to_phone: str, kind: str, payload: str, created_at: str, status: str = "retenido") -> int:
+    """`status`: 'retenido' (equipo, lo maneja team_hours) o 'cliente_en_espera' (cliente sin ventana de 24 h,
+    lo maneja client_window). Los estados no se mezclan: cada módulo solo consulta los suyos."""
     with _connection() as conn:
         return conn.execute(
-            "INSERT INTO held_messages (to_phone, phone_last10, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
-            (to_phone, _digits10(to_phone), kind, payload, created_at),
+            "INSERT INTO held_messages (to_phone, phone_last10, kind, payload, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (to_phone, _digits10(to_phone), kind, payload, status, created_at),
         ).lastrowid
 
 
@@ -3159,6 +3161,13 @@ def mark_remission_sent(remission_id: int, client_phone: str, order_id=None) -> 
     with _connection() as conn:
         conn.execute("UPDATE remissions SET status = 'enviada', client_phone = ?, order_id = ?, "
                      "sent_at = CURRENT_TIMESTAMP WHERE id = ?", (client_phone, order_id, remission_id))
+
+
+def mark_remission_waiting(remission_id: int, client_phone: str, order_id=None) -> None:
+    """Remisión guardada para el cliente (sin ventana de 24 h): aún NO cuenta como entregada."""
+    with _connection() as conn:
+        conn.execute("UPDATE remissions SET status = 'en_espera_cliente', client_phone = ?, order_id = ? WHERE id = ?",
+                     (client_phone, order_id, remission_id))
 
 
 def mark_remission_failed(remission_id: int, client_phone: str) -> None:

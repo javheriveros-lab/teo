@@ -165,6 +165,28 @@ def log_startup_report(logger: logging.Logger, env=None) -> list:
     return report
 
 
+_OUTBOUND: dict[str, str] = {}   # wamid -> resumen del mensaje enviado (para explicar fallos de entrega)
+_OUTBOUND_MAX = 500
+
+
+def describe_outbound(payload: dict) -> str:
+    """'plantilla teo_x' o 'texto "⏰ Recordatorio (1/3): la cotiz…"' — sin teléfonos."""
+    kind = payload.get("type") or "?"
+    if kind == "template":
+        return f"plantilla {(payload.get('template') or {}).get('name')}"
+    body = ((payload.get("text") or {}).get("body") or "").replace("\n", " ")
+    preview = mask_phones_in_text(body[:60]) + ("…" if len(body) > 60 else "")
+    return f'texto "{preview}"' if kind == "text" else kind
+
+
+def remember_outbound(wamid: str | None, payload: dict) -> None:
+    if not wamid:
+        return
+    if len(_OUTBOUND) >= _OUTBOUND_MAX:
+        _OUTBOUND.pop(next(iter(_OUTBOUND)))
+    _OUTBOUND[wamid] = describe_outbound(payload)
+
+
 def summarize_statuses(statuses: list) -> tuple[str, list[str]]:
     """Resume callbacks de estado para logs sin teléfonos: ('sent:1 delivered:2', [errores legibles])."""
     counts: dict[str, int] = {}
@@ -173,8 +195,11 @@ def summarize_statuses(statuses: list) -> tuple[str, list[str]]:
         kind = st.get("status") or "?"
         counts[kind] = counts.get(kind, 0) + 1
         for err in st.get("errors") or []:
+            origin = _OUTBOUND.get(st.get("id") or "")
+            hint = " → fuera de la ventana de 24 h: requiere plantilla" if err.get("code") == 131047 else ""
             errors.append(f"{err.get('code')} {err.get('title') or err.get('message') or ''} "
-                          f"(a {mask_phone(st.get('recipient_id'))})".strip())
+                          f"(a {mask_phone(st.get('recipient_id'))})".strip()
+                          + (f" · mensaje: {origin}" if origin else "") + hint)
     return " ".join(f"{k}:{v}" for k, v in sorted(counts.items())) or "sin estados", errors
 
 

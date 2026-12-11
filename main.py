@@ -19,6 +19,7 @@ from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
 import access_control
 import channel_config
+import client_window
 import client_ref
 import memory
 import conversation_review
@@ -2417,7 +2418,7 @@ async def _unlock_plan(http_client, phone: str, product: str = None) -> None:
     """Pago de productos/combo confirmado: desbloquea el plan y, la primera vez, pide la calibración."""
     try:
         if access_control.on_payment_confirmed(phone, product):
-            await _say_to_client(http_client, phone, access_control.CALIBRATION_TEXT)
+            await _update_client(http_client, phone, access_control.CALIBRATION_TEXT, "pedido", _order_folio(phone))
     except Exception:
         logger.exception("No se pudo desbloquear el plan de %s.", phone)
 
@@ -2425,6 +2426,18 @@ async def _unlock_plan(http_client, phone: str, product: str = None) -> None:
 async def _say_to_client(http_client, phone: str, text: str) -> None:
     await send_whatsapp_message(http_client, phone, text)
     _remember_for_client(phone, text)
+
+
+def _order_folio(phone_or_order) -> str:
+    order = phone_or_order if isinstance(phone_or_order, dict) else storage.get_latest_order_for_phone(phone_or_order)
+    return f"#{order['id']}" if order and order.get("id") else "de tu compra"
+
+
+async def _update_client(http_client, phone: str, text: str, tipo: str, folio: str, remember: bool = True) -> str:
+    """Aviso al cliente que dispara el equipo (puede llegar >24 h después de su último mensaje): se envía, o se
+    guarda y se avisa con la plantilla teo_actualizacion_pedido (client_window). Devuelve el estado."""
+    return await client_window.deliver(http_client, phone, "text", {"text": text}, tipo=tipo, folio=folio,
+                                       remember=remember)
 
 
 async def _start_prepaid_purchase(http_client, sender_phone: str, order_id: int, producto: str, member) -> str:
@@ -2711,11 +2724,13 @@ async def _approve_quote(
         storage.reject_quote(matched_phone, motivo_rechazo)
         logger.info("Cotización de %s RECHAZADA. Motivo: %s", matched_phone, motivo_rechazo or "-")
         await _notify_quote_resolution(http_client, order, approved_by, f"marcó por ajustar ({motivo_rechazo or 'sin motivo'})")
-        await send_whatsapp_message(
+        status = await _update_client(
             http_client, matched_phone,
             "Estamos ajustando tu cotización de envío, en un momento te la mando actualizada.",
+            "cotización de envío", _order_folio(order), remember=False,
         )
-        return f"Cotización de {client_ref.label(order)} marcada como rechazada/por ajustar."
+        return (f"Cotización de {client_ref.label(order)} marcada como rechazada/por ajustar."
+                + client_window.staff_note(status))
 
     options_override = None
     if precio_final is not None:
@@ -2739,11 +2754,13 @@ async def _approve_quote(
     customer = storage.get_customer(matched_phone)
     name = customer.get("name") if customer else None
     saludo = f"{name}, " if name else ""
-    await send_whatsapp_message(
+    status = await _update_client(
         http_client, matched_phone,
         f"{saludo}¡ya tengo cotizado tu envío! Estas son tus opciones:\n\n{options_text}\n\n¿Cuál prefieres?",
+        "cotización de envío", _order_folio(updated_order), remember=False,
     )
-    return f"Cotización de {client_ref.label(updated_order)} aprobada y enviada al cliente."
+    return (f"Cotización de {client_ref.label(updated_order)} aprobada"
+            + (" y enviada al cliente." if status != "en_espera" else ".") + client_window.staff_note(status))
 
 
 async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat: bool = False,
@@ -2884,18 +2901,22 @@ async def _reject_shipping_option(http_client, telefono_cliente: str = None, mot
         updated = storage.get_order(order["id"])
         chosen = {"nombre": updated["shipping_choice"], "precio": updated["shipping_cost"],
                   "eta": updated.get("delivery_estimate") or "por confirmar"}
-        await _say_to_client(http_client, phone,
-                             f"Revisamos tu solicitud de {requested} y {reason} 🙏 Como me indicaste, seguimos con tu "
-                             f"opción de respaldo.\n\n{_shipping_payment_message(updated, chosen)}")
-        result = f"Listo: le avisé a {client_ref.label(order)} y le cobré con su respaldo {fallback}."
+        status = await _update_client(http_client, phone,
+                                      f"Revisamos tu solicitud de {requested} y {reason} 🙏 Como me indicaste, seguimos "
+                                      f"con tu opción de respaldo.\n\n{_shipping_payment_message(updated, chosen)}",
+                                      "cotización de envío", _order_folio(order))
+        result = (f"Listo: le avisé a {client_ref.label(order)} y le cobré con su respaldo {fallback}."
+                  + client_window.staff_note(status))
     else:
         storage.set_shipping_request(order["id"], None, None)
         options = json.loads(order.get("shipping_options_json") or "[]")
         options_text = "\n".join(f"- {o['nombre']}: ${o['precio']} ({o['eta']})" for o in options)
-        await _say_to_client(http_client, phone,
-                             f"Revisamos tu solicitud de {requested} y {reason} 🙏 Estas son tus opciones de envío:"
-                             f"\n\n{options_text}\n\n¿Cuál prefieres?")
-        result = f"Listo: le avisé a {client_ref.label(order)} que no se puede y le recordé sus opciones cotizadas."
+        status = await _update_client(http_client, phone,
+                                      f"Revisamos tu solicitud de {requested} y {reason} 🙏 Estas son tus opciones de "
+                                      f"envío:\n\n{options_text}\n\n¿Cuál prefieres?",
+                                      "cotización de envío", _order_folio(order))
+        result = (f"Listo: le avisé a {client_ref.label(order)} que no se puede y le recordé sus opciones cotizadas."
+                  + client_window.staff_note(status))
     await delivery_learning.notify_team(http_client, order["id"], "metodo_rechazado", requested,
                                         f"ℹ️ {who} respondió que no se puede '{requested}' para {client_ref.label(order)}. {result}",
                                         exclude=rejected_by)
@@ -3045,14 +3066,16 @@ async def _authorize_order(
         logger.info("Pago de PRODUCTOS (compra fuera de horario) de %s confirmado por %s.", matched_phone, aprobado_por)
         customer = storage.get_customer(matched_phone) or {}
         saludo = f"{customer['name']}, " if customer.get("name") else ""
-        await _say_to_client(
+        status = await _update_client(
             http_client, matched_phone,
             f"{saludo}¡tu pago de productos ya fue confirmado! 🎉 Ahora vamos con tu envío: compárteme la ubicación "
             f"EXACTA de entrega con el clip 📎 → Ubicación y te cotizo las opciones.",
+            "pedido", _order_folio(order),
         )
         await _unlock_plan(http_client, matched_phone, order.get("product"))
         return (f"Pago de productos de {matched_phone} confirmado (compra fuera de horario). Ya le pedí su ubicación "
-                f"para cotizar el envío; todavía NO pasa a logística (falta el pago del envío).")
+                f"para cotizar el envío; todavía NO pasa a logística (falta el pago del envío)."
+                + client_window.staff_note(status))
     if not aprobado:
         storage.reject_order(matched_phone, motivo_rechazo)
         logger.info("Pedido de %s RECHAZADO por control. Motivo: %s", matched_phone, motivo_rechazo or "-")
@@ -3064,12 +3087,13 @@ async def _authorize_order(
             )
             await enrollment_flow.on_payment_rejected(http_client, order, motivo_rechazo)
             return f"Pago de inscripción de {matched_phone} rechazado; no se contactó al invitado."
-        await send_whatsapp_message(
+        status = await _update_client(
             http_client, matched_phone,
             "Hola, revisamos tu comprobante de pago y tuvimos un problema para confirmarlo. Un asesor humano "
             "de I'AM se va a poner en contacto contigo para resolverlo.",
+            "pedido", _order_folio(order), remember=False,
         )
-        return f"Pedido de {matched_phone} marcado como rechazado."
+        return f"Pedido de {matched_phone} marcado como rechazado." + client_window.staff_note(status)
 
     updated_order = storage.authorize_order(matched_phone, tiempo_entrega_estimado)
     if not updated_order:
@@ -3104,9 +3128,12 @@ async def _authorize_order(
     )
     _history_add(matched_phone, "assistant", confirmation)
     storage.log_message(matched_phone, "assistant", confirmation)
-    await send_whatsapp_message(http_client, matched_phone, confirmation)
+    # Ya quedó en el historial arriba: remember=False para no duplicarlo.
+    status = await _update_client(http_client, matched_phone, confirmation, "pedido", _order_folio(updated_order),
+                                  remember=False)
     await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
-    return f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a logística."
+    return (f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a "
+            f"logística." + client_window.staff_note(status))
 
 
 AUTHORIZE_ORDER_TOOL = {
@@ -3631,6 +3658,10 @@ class OutboundLoggingClient:
         if payload is not None and str(url).rstrip("/").endswith("/messages") \
                 and getattr(response, "status_code", 500) < 400:
             _log_outbound(payload)
+            try:  # para explicar en logs un fallo de entrega posterior (p. ej. 131047) con el mensaje que lo causó
+                channel_config.remember_outbound((response.json().get("messages") or [{}])[0].get("id"), payload)
+            except Exception:
+                logger.debug("No se pudo registrar el id del mensaje saliente.", exc_info=True)
         return response
 
     def __getattr__(self, name):
@@ -3689,7 +3720,8 @@ conversation_review.configure(
 
 delivery_learning.configure(
     send=lambda http, to, text: send_whatsapp_message(http, to, text),
-    send_client=lambda http, phone, text: _say_to_client(http, phone, text),
+    # Opción de envío confirmada al cliente: respeta su ventana de 24 h (client_window).
+    send_client=lambda http, phone, text: _update_client(http, phone, text, "cotización de envío", _order_folio(phone)),
     recipients=(LOGISTICS_PHONE_NUMBER,),          # cotizaciones, pedidos fuera de rango y métodos: solo Armando
     names={LOGISTICS_PHONE_NUMBER: "Armando"},
 )
@@ -3724,6 +3756,7 @@ belen_relay.configure(
     send_image_ok=lambda http, to, media_id, caption: (
         _send_staff_image(http, to, media_id, caption) if _normalize_phone(to) in STAFF_PHONE_NUMBERS
         else _raw_send_image(http, to, media_id, caption)),
+    deliver_client=lambda *args, **kwargs: client_window.deliver(*args, **kwargs),
     log_image=lambda to, media_id, caption: _log_outbound(
         {"messaging_product": "whatsapp", "to": to, "type": "image", "image": {"id": media_id, "caption": caption}}),
     is_distributor=lambda phone: access_control._is_distributor(phone),
@@ -3732,6 +3765,27 @@ belen_relay.configure(
     sales_phone=SALES_PHONE_NUMBER,
     control_phone=ARA_PHONE_NUMBER,
 )
+
+
+async def _legacy_client_send(http, to: str, kind: str, payload: dict) -> None:
+    """Camino de siempre para alguien del equipo en su rol (team_hours decide horario y ventana)."""
+    if kind == "image":
+        await _send_staff_image(http, to, payload["media_id"], payload.get("caption"))
+    else:
+        await send_whatsapp_message(http, to, payload["text"])
+
+
+client_window.configure(
+    send_text=lambda http, to, text: _raw_send_text(http, to, text),
+    send_image=lambda http, to, media_id, caption: _raw_send_image(http, to, media_id, caption),
+    send_template=lambda http, to, name, params: _raw_send_template(http, to, name, params),
+    legacy_send=_legacy_client_send,
+    is_staff_role=lambda phone: _scrubs_for(phone),
+    remember=lambda phone, text: _remember_for_client(phone, text),
+    first_name=lambda phone: ((client_ref.name_of(phone) or "").split() or [None])[0],
+)
+client_window.on_delivered("remision", belen_relay.on_remission_delivered)
+client_window.on_delivered("consulta_belen", belen_relay.on_answer_delivered)
 
 
 async def _send_staff_image(http_client, to: str, media_id: str, caption: str = None) -> bool:
@@ -4073,12 +4127,15 @@ async def _confirm_enrollment(
     customer = storage.get_customer(matched_phone)
     name = (customer.get("name") if customer else None) or enrollment.get("full_name")
     saludo = f"{name}, " if name else ""
-    await send_whatsapp_message(
+    status = await _update_client(
         http_client, matched_phone,
         f"{saludo}¡buenas noticias! Tu inscripción como socio de I'AM ya fue registrada por nuestro equipo. "
         f"Se verá reflejada en el sistema en aproximadamente {tiempo_reflejo}. ¡Bienvenido/a a I'AM!",
+        "inscripción", f"#{enrollment['id']}" if enrollment.get("id") else "de alta", remember=False,
     )
-    return f"Inscripción de {matched_phone} confirmada. Ya le avisé con el tiempo: {tiempo_reflejo}."
+    return (f"Inscripción de {matched_phone} confirmada. "
+            + (f"Ya le avisé con el tiempo: {tiempo_reflejo}." if status != "en_espera" else
+               f"Tiempo de reflejo: {tiempo_reflejo}.") + client_window.staff_note(status))
 
 
 ALMA_RESPONSE_FORMAT_PROMPT = """Vas a transmitir la respuesta de una experta humana de I'AM (Alma) a un \
@@ -4141,8 +4198,13 @@ async def _respond_clinical_case(
         return "No encontré un caso clínico pendiente de ese cliente. Dime su nombre completo."
 
     customer_message = await _format_alma_response_for_customer(matched_phone, respuesta_tecnica)
-    await send_whatsapp_message(http_client, matched_phone, customer_message)
-    logger.info("Caso clínico #%s respondido por Alma y transmitido a %s.", escalation["id"], matched_phone)
+    # La plantilla solo dice "caso #N": el contenido de salud nunca va en ella, llega cuando el cliente responde.
+    status = await _update_client(http_client, matched_phone, customer_message, "caso", f"#{escalation['id']}",
+                                  remember=False)
+    logger.info("Caso clínico #%s respondido por Alma (%s) para %s.", escalation["id"], status, matched_phone)
+    if status == "en_espera":
+        return (f"Listo, guardé tu respuesta para {client_ref.label(matched_phone)}."
+                + client_window.staff_note(status))
     return f"Listo, tu respuesta ya fue transmitida a {client_ref.label(matched_phone)}."
 
 
@@ -4739,6 +4801,8 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     try:
         # Registra la actividad (ventana de 24 h) y entrega reportes/comisiones que esperaban su respuesta.
         await network_commissions.on_inbound(http_client, sender_phone)
+        # Cliente que vuelve a escribir: recibe primero los avisos que quedaron guardados sin ventana de 24 h.
+        await client_window.deliver_pending(http_client, sender_phone)
     except Exception:
         logger.exception("Error entregando pendientes a %s.", sender_phone)
     if is_staff_number:
@@ -5263,7 +5327,7 @@ _REPLY_TO = contextvars.ContextVar("teo_reply_to", default=None)
 def _hold_for_staff(to: str, kind: str, payload: dict) -> bool:
     if storage.is_distributor_mode(to):
         return False                                   # en "mi plan" recibe todo como cualquier cliente
-    if team_hours.should_hold(to, reply_to=_REPLY_TO.get()):
+    if team_hours.should_hold(to, reply_to=_REPLY_TO.get(), kind=kind):
         team_hours.hold(to, kind, payload)
         return True
     return False

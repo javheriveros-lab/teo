@@ -23,6 +23,7 @@ _cfg = {
     "send_text_ok": None,       # async (http, to, text) -> bool — al cliente
     "say_to_client": None,      # async (http, phone, text) — al cliente y a su historial
     "send_image_ok": None,      # async (http, to, media_id, caption) -> bool
+    "deliver_client": None,     # client_window.deliver: envía o guarda (sin ventana de 24 h) -> estado
     "log_image": None,          # (to, media_id, caption) — deja la imagen en el historial del cliente
     "is_distributor": None,     # (phone) -> bool
     "sales_available": None,    # () -> bool
@@ -182,8 +183,32 @@ async def _deliver_remission(http_client, remission_id: int, phone: str, order: 
     remission = storage.get_remission(remission_id)
     product = (order or {}).get("product")
     client_caption = "📄 Tu remisión de compra I'AM" + (f" — {product}" if product else "") + ". ¡Gracias por tu compra! 🙌"
-    delivered = await _cfg["send_image_ok"](http_client, phone, remission["media_id"], client_caption)
     belen = remission["sent_by"]
+    order_id = (order or {}).get("id")
+    if _cfg["deliver_client"]:
+        status = await _cfg["deliver_client"](
+            http_client, phone, "image", {"media_id": remission["media_id"], "caption": client_caption},
+            tipo="remisión", folio=f"#{order_id}" if order_id else f"R{remission_id}",
+            after={"handler": "remision", "remission_id": remission_id, "order_id": order_id,
+                   "media_id": remission["media_id"], "caption": client_caption})
+        delivered = status != "error"
+    else:
+        status = "enviado"
+        delivered = await _cfg["send_image_ok"](http_client, phone, remission["media_id"], client_caption)
+    if delivered and status == "en_espera":
+        # Sin ventana de 24 h: Araceli recibe su copia YA (con la nota); el cliente la recibe cuando responda y
+        # solo entonces la remisión cuenta como entregada (on_remission_delivered).
+        storage.mark_remission_waiting(remission_id, phone, order_id)
+        control_caption = (f"📄 Remisión enviada por Belén — Cliente: {_label(phone)}"
+                           + (f" · Producto: {product}" if product else "") + (f" · Pedido #{order_id}" if order else "")
+                           + " · ⏳ El cliente aún no la recibe (no ha escrito en 24 h); se le entrega en cuanto responda.")
+        await _cfg["send_image_ok"](http_client, _cfg["control_phone"], remission["media_id"], control_caption)
+        logger.info("Remisión %s en espera para %s; copia enviada a Control.", remission_id, phone)
+        await _cfg["send_text"](http_client, belen,
+                                f"⏳ Remisión de {_label(phone)} guardada: el cliente no ha escrito en las últimas 24 h, "
+                                f"así que WhatsApp no deja mandársela ahora. Se la entrego en cuanto responda. "
+                                f"Araceli ya tiene su copia con esa nota.")
+        return "en_espera"
     if not delivered:
         storage.mark_remission_failed(remission_id, phone)
         await _cfg["send_text"](http_client, belen,
@@ -199,6 +224,22 @@ async def _deliver_remission(http_client, remission_id: int, phone: str, order: 
     logger.info("Remisión %s enviada a %s y a Control.", remission_id, phone)
     await _cfg["send_text"](http_client, belen, f"✅ Remisión enviada a {_label(phone)} y a Araceli.")
     return "ok"
+
+
+async def on_answer_delivered(http_client, phone: str, info: dict) -> None:
+    """Una respuesta de puntos/comisiones que estaba en espera ya le llegó: queda en su historial."""
+    storage.log_message(phone, "assistant", info["text"])
+
+
+async def on_remission_delivered(http_client, phone: str, info: dict) -> None:
+    """Una remisión que estaba en espera por fin le llegó al cliente (escribió): ahora sí cuenta como entregada."""
+    storage.mark_remission_sent(info["remission_id"], phone, info.get("order_id"))
+    _cfg["log_image"](phone, info.get("media_id"), info.get("caption"))
+    remission = storage.get_remission(info["remission_id"]) or {}
+    logger.info("Remisión %s entregada a %s (estaba en espera).", info["remission_id"], phone)
+    if remission.get("sent_by"):
+        await _cfg["send_text"](http_client, remission["sent_by"],
+                                f"✅ La remisión de {_label(phone)} que estaba en espera ya le llegó al cliente.")
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +347,23 @@ async def answer_request(http_client, topic: str, telefono: str = None, respuest
                 + "\n".join(f"• #{r['id']} {_label(r['phone'])}: «{r['question']}»" for r in pending)
                 + f"\nRespóndeme con su nombre. EJEMPLO: \"{word} de Marta: {cfg['example']}\".")
     text = f"{cfg['confirmed']}\n\n{answer}"
-    if not await _cfg["send_text_ok"](http_client, request["phone"], text):
+    if _cfg["deliver_client"]:
+        # Sin ventana de 24 h: la respuesta se guarda y le llega cuando escriba; la consulta queda respondida para
+        # Belén. El historial se escribe al entregar (on_answer_delivered), igual que hoy al enviar.
+        status = await _cfg["deliver_client"](
+            http_client, request["phone"], "text", {"text": text}, tipo=f"consulta de {word}",
+            folio=f"#{request['id']}", remember=False,
+            after={"handler": "consulta_belen", "text": text})
+        if status == "en_espera":
+            storage.answer_points_request(request["id"], answer, answered_by)
+            logger.info("%s %s respondida; guardada para el distribuidor (sin ventana de 24 h).",
+                        cfg["title"], request["id"])
+            return (f"⏳ Guardé tu respuesta de {word} para {_label(request['phone'])}: no ha escrito en las últimas "
+                    f"24 h, así que WhatsApp no deja mandársela ahora. Se la entrego en cuanto responda.")
+        delivered = status == "enviado"
+    else:
+        delivered = await _cfg["send_text_ok"](http_client, request["phone"], text)
+    if not delivered:
         return (f"⚠️ No pude enviarle la respuesta a {_label(request['phone'])} (WhatsApp no la aceptó; si no ha escrito "
                 f"en 24 h no se le puede mandar texto). La consulta sigue pendiente.")
     storage.log_message(request["phone"], "assistant", text)

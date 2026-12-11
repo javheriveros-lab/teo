@@ -98,7 +98,15 @@ class PrivacyTests(unittest.TestCase):
              "errors": [{"code": 131047, "title": "Re-engagement message"}]},
         ])
         self.assertEqual(summary, "delivered:1 failed:1")
-        self.assertEqual(errs, ["131047 Re-engagement message (a …5678)"])
+        self.assertEqual(errs, ["131047 Re-engagement message (a …5678) → fuera de la ventana de 24 h: requiere plantilla"])
+
+    def test_fallo_indica_el_mensaje_que_lo_causo(self):
+        cc.remember_outbound("wamid.Q1", {"type": "text", "to": "5215512345678",
+                                          "text": {"body": "Cotización #1 cerrada para 5215511112222"}})
+        _, errs = cc.summarize_statuses([{"id": "wamid.Q1", "status": "failed", "recipient_id": "5215512345678",
+                                          "errors": [{"code": 131047, "title": "Re-engagement message"}]}])
+        self.assertIn('mensaje: texto "Cotización #1 cerrada para …2222"', errs[0])
+        self.assertNotIn("5215511112222", errs[0])
 
 
 class DiscoveryTests(unittest.TestCase):

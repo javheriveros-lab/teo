@@ -28,6 +28,8 @@ OPEN_HOUR = 9
 CLOSE_HOUR = {0: 20, 1: 20, 2: 20, 3: 20, 4: 20, 5: 15}     # lunes=0 … sábado=5; domingo cerrado
 LUNCH_MINUTES = 90
 WINDOW_HOURS = 23.5
+PING_GAP_HOURS = 4          # máximo una plantilla teo_turnos_pendientes cada 4 h por persona (sin spam)
+_last_ping: dict = {}       # últimos 10 dígitos -> datetime de la última plantilla enviada
 TEMPLATE_PENDIENTES = "teo_turnos_pendientes"   # {{1}} nombre, {{2}} número de pendientes
 DAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 KIND_LABELS = {"pago": "Revisar pago", "cotizacion": "Cotizar envío", "validacion": "Validar ID de distribuidor",
@@ -140,12 +142,15 @@ def area_available(area: str) -> bool:
     return any(is_available(p) for p in _cfg["areas"].get(area, ()))
 
 
-def should_hold(to: str, reply_to: str = None) -> bool:
+def should_hold(to: str, reply_to: str = None, kind: str = None) -> bool:
     if not to or not is_staff(to):
         return False
     if reply_to and _last10(reply_to) == _last10(to):
         return False
-    return not is_available(to)
+    # Fuera de horario/comida, o en horario pero sin escribir en 24 h: Meta rechaza el texto libre (131047).
+    # Se retiene y tick() le pide responder con la plantilla teo_turnos_pendientes; al responder recibe todo.
+    # Las plantillas aprobadas sí se permiten fuera de la ventana: solo se retienen por horario/comida.
+    return not is_available(to) or (kind != "template" and not _in_window(to))
 
 
 def resume_text(area: str) -> str:
@@ -214,7 +219,8 @@ def hold(to: str, kind: str, payload: dict) -> None:
         data["data"] = base64.b64encode(data["data"]).decode()
         data["_b64"] = True
     storage.hold_message(to, kind, json.dumps(data, ensure_ascii=False), _iso(now()))
-    logger.info("Aviso %s para %s retenido (fuera de horario o en comida).", kind, to)
+    reason = "fuera de horario o en comida" if not is_available(to) else "sin mensaje suyo en 24 h; se le pedirá responder"
+    logger.info("Aviso %s para %s retenido (%s).", kind, to, reason)
 
 
 def _decode(row: dict) -> dict:
@@ -247,11 +253,14 @@ async def flush(http, phone: str, reason: str) -> int:
     send = _cfg["send_raw"]
     if not _in_window(phone) and reason != "respondio":
         if any(m["status"] == "retenido" for m in held):
-            await send(http, phone, "template", {"name": TEMPLATE_PENDIENTES,
-                                                 "params": [_name(phone) or "equipo", str(len(held))]})
+            last = _last_ping.get(_last10(phone))
+            if last is None or (now() - last).total_seconds() >= PING_GAP_HOURS * 3600:
+                await send(http, phone, "template", {"name": TEMPLATE_PENDIENTES,
+                                                     "params": [_name(phone) or "equipo", str(len(held))]})
+                _last_ping[_last10(phone)] = now()
+                logger.info("%s tiene %s aviso(s) retenidos; se le pidió responder (fuera de la ventana de 24 h).",
+                            phone, len(held))
             storage.set_held_status([m["id"] for m in held], "esperando_respuesta")
-            logger.info("%s tiene %s aviso(s) retenidos; se le pidió responder (fuera de la ventana de 24 h).",
-                        phone, len(held))
         return 0
     if not is_available(phone):
         if reason == "regreso_comida":
@@ -330,6 +339,10 @@ async def tick(http) -> None:
                 await flush(http, phone, "regreso_comida")
     for phone in storage.held_recipients("retenido"):
         if is_available(phone):
+            await flush(http, phone, "apertura")
+    # Ya respondió a la plantilla (está en ventana) pero lo hizo fuera de horario: se entrega al estar disponible.
+    for phone in storage.held_recipients("esperando_respuesta"):
+        if is_available(phone) and _in_window(phone):
             await flush(http, phone, "apertura")
 
 

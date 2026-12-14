@@ -67,7 +67,8 @@ def options(weight_kg: float) -> list:
 
 
 def only_allowed(opts: list) -> list:
-    return [o for o in opts if carrier_of(o["nombre"]) in ALLOWED_CARRIERS]
+    """Solo FedEx/Estafeta; el precio final que fijó Logística al aprobar (`ajustada`) siempre se conserva."""
+    return [o for o in opts if o.get("ajustada") or carrier_of(o["nombre"]) in ALLOWED_CARRIERS]
 
 
 def validate_address(data: dict):

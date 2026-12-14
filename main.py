@@ -2183,9 +2183,11 @@ async def _validate_distributor_discount(
     if updated.get("status") == "pendiente_pago":
         text += (f"\n\nPara completar tu pedido, estos son los datos para tu depósito:\n\n{BANK_DETAILS_TEXT}\n\n"
                  f"Cuando lo hagas, mándame por aquí la captura de tu comprobante.")
-    await send_whatsapp_message(http_client, updated["phone"], text)
-    storage.log_message(updated["phone"], "assistant", text)
-    _history_add(updated["phone"], "assistant", text)
+    # Belén puede validar horas después: respeta la ventana de 24 h (se guarda y se entrega cuando el cliente
+    # escriba). El historial se registra al entregarse de verdad.
+    delivery = await _update_client(http_client, updated["phone"], text, "precio de distribuidor",
+                                    _order_folio(updated))
+    staff_note = client_window.staff_note(delivery)
     logger.info("Validación de descuento orden %s: %s (%s%%).", order["id"], updated["discount_status"], porcentaje)
     if id_activo:
         # Memoria del distribuidor: nombre, WhatsApp e ID verificados; su descuento se aplica solo en adelante.
@@ -2197,11 +2199,14 @@ async def _validate_distributor_discount(
         )
         return (f"OK: descuento aprobado para {updated['phone']}: {porcentaje:g}% → producto "
                 f"{distributor_validation.money(discounted)} (público {distributor_validation.money(public)}). "
-                f"Ya le mandé su precio al cliente y guardé su ID {updated['distributor_id']}: en sus próximas compras "
+                + ("Ya le mandé su precio al cliente" if delivery == "enviado" else "Su precio quedó listo para el cliente")
+                + f" y guardé su ID {updated['distributor_id']}: en sus próximas compras "
                 f"el descuento se aplica solo"
                 + (" (con restricciones: esas se vuelven a consultar contigo usando su ID guardado)." if alcance == "restringido" else ".")
-                + ("" if id_patrocinador else " Si sabes quién es su líder/patrocinador, dime su ID para su red."))
-    return f"OK: ID marcado como no válido; el cliente {updated['phone']} quedó a precio público y ya se le avisó."
+                + ("" if id_patrocinador else " Si sabes quién es su líder/patrocinador, dime su ID para su red.")
+                + staff_note)
+    return (f"OK: ID marcado como no válido; el cliente {updated['phone']} quedó a precio público"
+            + (" y ya se le avisó." if delivery == "enviado" else ".") + staff_note)
 
 
 async def _list_pending_discounts(http_client, **_ignored) -> str:
@@ -2216,8 +2221,12 @@ async def _list_pending_discounts(http_client, **_ignored) -> str:
 
 
 def _control_amount(order: dict) -> str:
+    """Lo mismo que se le pidió transferir al cliente: productos + envío elegido (o SOLO envío si ya pagó productos)."""
     if order.get("products_paid_at"):
         return f"${_parse_money(order.get('shipping_cost')) or 0:,.0f} (SOLO envío)"
+    product, ship = _parse_money(order.get("amount_expected")), _parse_money(order.get("shipping_cost"))
+    if order.get("shipping_choice") and product is not None and ship is not None:
+        return f"${product + ship:,.0f} (productos ${product:,.0f} + envío ${ship:,.0f})"
     return order.get("amount_expected") or "no especificado"
 
 
@@ -2716,6 +2725,7 @@ async def _approve_quote(
     precio_final: float = None,
     motivo_rechazo: str = None,
     approved_by: str = None,
+    paqueteria: str = None,
 ) -> str:
     """Ejecutado solo desde el flujo de staff (Armando o Belén), nunca desde la conversación con el
     cliente. La primera respuesta es la que vale; al otro se le avisa."""
@@ -2742,22 +2752,36 @@ async def _approve_quote(
     team_hours.resolve(matched_phone, "logistica")
 
     if not aprobado:
-        storage.reject_quote(matched_phone, motivo_rechazo)
-        logger.info("Cotización de %s RECHAZADA. Motivo: %s", matched_phone, motivo_rechazo or "-")
+        # "Por ajustar": la cotización sigue pendiente (no se cierra el pedido) para que Logística mande el precio
+        # ajustado, que es justo lo que se le promete al cliente. Si nadie la retoma, el vencimiento normal la cierra.
+        logger.info("Cotización %s por ajustar: sigue pendiente. Motivo: %s", order["id"], motivo_rechazo or "-")
         await _notify_quote_resolution(http_client, order, approved_by, f"marcó por ajustar ({motivo_rechazo or 'sin motivo'})")
         status = await _update_client(
             http_client, matched_phone,
             "Estamos ajustando tu cotización de envío, en un momento te la mando actualizada.",
             "cotización de envío", _order_folio(order), remember=False,
         )
-        return (f"Cotización de {client_ref.label(order)} marcada como rechazada/por ajustar."
-                + client_window.staff_note(status))
+        return (f"La cotización de {client_ref.label(order)} queda por ajustar y sigue pendiente; ya le avisé al "
+                f"cliente que se la mandas actualizada. Cuando tengas el precio, EJEMPLO: "
+                f"\"aprobado #{order['id']}, precio final $350\"." + client_window.staff_note(status))
 
     options_override = None
     if precio_final is not None:
         original_options = json.loads(order.get("shipping_options_json") or "[]")
-        eta = original_options[0]["eta"] if original_options else "por confirmar"
-        options_override = json.dumps([{"nombre": "Cotización ajustada", "precio": precio_final, "eta": eta}])
+        name, eta = "Cotización ajustada", (original_options[0]["eta"] if original_options else "por confirmar")
+        if foreign_shipping.is_foreign(order):
+            # Foráneo: solo FedEx o Estafeta, así que el precio ajustado lleva su paquetería (para el cliente y el
+            # desglose del pedido). Si Armando no la dijo y hay más de una posible, se le pregunta antes de aprobar.
+            carriers = sorted({foreign_shipping.carrier_of(o["nombre"]) for o in original_options}
+                              & set(foreign_shipping.ALLOWED_CARRIERS))
+            carrier = foreign_shipping.carrier_of(paqueteria or "") or (carriers[0] if len(carriers) == 1 else None)
+            if not carrier:
+                return (f"La cotización de {client_ref.label(order)} es envío FORÁNEO (solo FedEx o Estafeta): ¿el precio "
+                        f"final de ${precio_final:,.0f} es por FedEx o por Estafeta? Todavía no la aprobé. EJEMPLO: "
+                        f"\"aprobado #{order['id']}, precio final ${precio_final:,.0f} por FedEx\".")
+            name = f"{carrier} (cotización ajustada)"
+            eta = next((o["eta"] for o in original_options if foreign_shipping.carrier_of(o["nombre"]) == carrier), eta)
+        options_override = json.dumps([{"nombre": name, "precio": precio_final, "eta": eta, "ajustada": True}])
 
     updated_order = storage.approve_quote(matched_phone, options_override)
     if not updated_order:
@@ -2771,6 +2795,8 @@ async def _approve_quote(
                                    "aprobó" + (f" con precio final ${precio_final:,.0f}" if precio_final is not None else ""))
 
     options = json.loads(updated_order.get("shipping_options_json") or "[]")
+    if foreign_shipping.is_foreign(updated_order):  # mismas opciones que después podrá elegir (solo FedEx/Estafeta)
+        options = foreign_shipping.only_allowed(options)
     options_text = "\n".join(f"- {o['nombre']}: ${o['precio']} ({o['eta']})" for o in options)
     customer = storage.get_customer(matched_phone)
     name = customer.get("name") if customer else None
@@ -3053,6 +3079,9 @@ async def _notify_ceo_of_purchase(http_client: httpx.AsyncClient, order: dict) -
     await send_whatsapp_message(http_client, CEO_PHONE_NUMBER, summary)
 
 
+QUOTE_STAGES = ("cotizando", "cotizacion_pendiente_aprobacion", "cotizado")
+
+
 async def _authorize_order(
     http_client: httpx.AsyncClient,
     telefono_cliente: str = None,
@@ -3080,6 +3109,11 @@ async def _authorize_order(
     if not order:
         return f"No encontré un pedido en curso para el teléfono {telefono_cliente}. Verifica el número."
 
+    if order.get("status") in QUOTE_STAGES:
+        # p. ej. un "confirmado" tardío o repetido después de que el cliente empezó otra cotización, o la segunda
+        # confirmación de una compra fuera de horario (productos ya pagados, envío aún sin cotizar ni pagar).
+        return (f"El pedido de {client_ref.label(order)} sigue en cotización de envío y no tiene un pago por revisar; "
+                f"no autoricé ni rechacé nada. Cuando el cliente mande su comprobante te llega para confirmarlo.")
     is_enrollment = order.get("kind") == "inscripcion"
     team_hours.resolve(matched_phone, "control")
     if aprobado and order.get("prepaid") and not order.get("products_paid_at"):
@@ -3152,9 +3186,9 @@ async def _authorize_order(
     # Ya quedó en el historial arriba: remember=False para no duplicarlo.
     status = await _update_client(http_client, matched_phone, confirmation, "pedido", _order_folio(updated_order),
                                   remember=False)
-    if status == "enviado":
-        await voice_notes.request(http_client, matched_phone, voice_notes.Ocasion.PEDIDO_APROBADO)
     await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
+    if status == "enviado":  # después de la confirmación y de la calibración del plan
+        await voice_notes.request(http_client, matched_phone, voice_notes.Ocasion.PEDIDO_APROBADO)
     return (f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a "
             f"logística." + client_window.staff_note(status))
 
@@ -3387,7 +3421,12 @@ APPROVE_QUOTE_TOOL = {
                 },
                 "motivo_rechazo": {
                     "type": "string",
-                    "description": "Motivo breve, solo si aprobado=false.",
+                    "description": "Motivo breve, solo si aprobado=false (la cotización queda por ajustar).",
+                },
+                "paqueteria": {
+                    "type": "string",
+                    "enum": ["FedEx", "Estafeta"],
+                    "description": "Solo en envío foráneo con precio_final: paquetería de ese precio, si el humano la dijo.",
                 },
             },
             "required": ["telefono_cliente", "aprobado"],

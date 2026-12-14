@@ -1,0 +1,44 @@
+{
+  "TEO Explicación del negocio .mp3": {
+    "bytes": 87573,
+    "duracion_s": 20.56,
+    "ogg": "fae0fe2d3e3d347b.ogg",
+    "sha256": "fae0fe2d3e3d347b4a6842766feaa5fddd99c470e43e3c29fe37ec02307e11ad"
+  },
+  "Teo Bienvenida.mp3": {
+    "bytes": 135915,
+    "duracion_s": 33.26,
+    "ogg": "907277106fadef38.ogg",
+    "sha256": "907277106fadef3886248b48b448d9b888b0de3e4dece750e9cb60beaa02d9d6"
+  },
+  "Teo Nuevo distrivuidor .mp3": {
+    "bytes": 99552,
+    "duracion_s": 23.96,
+    "ogg": "c008706cadfcc0c9.ogg",
+    "sha256": "c008706cadfcc0c99344a9d2185489109423fae8cd6a146a6924894fbac19def"
+  },
+  "Teo Suscripción .mp3": {
+    "bytes": 60492,
+    "duracion_s": 14.53,
+    "ogg": "90336b09970f9105.ogg",
+    "sha256": "90336b09970f9105fd2a98271ab5fada0771cfd476bcc83b1e0cc36d21709e65"
+  },
+  "Teo pedido aprovado.mp3": {
+    "bytes": 49006,
+    "duracion_s": 11.74,
+    "ogg": "604f253bb99c7c4f.ogg",
+    "sha256": "604f253bb99c7c4f12b5d84ec3b3eee13cc65e399f1f9dc758131fd8ace40f52"
+  },
+  "Teo reactivación .mp3": {
+    "bytes": 76658,
+    "duracion_s": 18.71,
+    "ogg": "111d1ac2b99e96c6.ogg",
+    "sha256": "111d1ac2b99e96c6b72fecfc5601e790431bce1dff775bf38bc6c3da8624826e"
+  },
+  "Teo recordatorio para cliente que ya no contestó.mp3": {
+    "bytes": 55517,
+    "duracion_s": 13.64,
+    "ogg": "11a1f0c7282bd47b.ogg",
+    "sha256": "11a1f0c7282bd47bb097ec14f61fbcb0a5c2572201c06e444b49088740233c4d"
+  }
+}

@@ -41,6 +41,7 @@ _cfg = {
     "remember": None,           # (phone, text) -> None: deja el mensaje en el historial del cliente
     "begin_course": None,       # (phone) -> str | None: contenido del día 1 del curso
     "log_review": None,         # (text) -> None: deja el paquete en el historial de Belén
+    "voice": None,              # async (http, phone) -> str: nota de voz NUEVO_DISTRIBUIDOR (voice_notes)
 }
 
 
@@ -477,6 +478,9 @@ async def on_payment_approved(http, order: dict, approver_phone: str = None) -> 
     if enrollment["origin"] == "directo":
         await _say(http, payer, identity_request_text((enrollment.get("full_name") or "").split(" ")[0] or None,
                                                       needs_address=not enrollment.get("address")))
+        # Solo aquí: el aspirante pagó su propia alta (está en conversación). Si pagó el patrocinador, no hay audio.
+        if _cfg["voice"]:
+            await _cfg["voice"](http, payer)
         return "Pago de inscripción autorizado. Ya le pedí su INE y su selfie al aspirante."
     if enrollment.get("phone"):
         await _say(http, payer, f"¡Tu pago de la inscripción ya fue confirmado! 🎉 Ya le escribí a "

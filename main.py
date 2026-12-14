@@ -38,6 +38,7 @@ import sales_coach
 import shipping
 import storage
 import team_hours
+import voice_notes
 import vision
 from calendar_image import render_catalog_infographic, render_protocol_image, render_weekly_calendar
 from product_details import find_product_detail
@@ -1765,6 +1766,23 @@ BUSINESS_INTEREST_TOOL = {
     },
 }
 
+VOICE_NOTE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "enviar_nota_de_voz",
+        "description": (
+            "Manda al cliente una nota de voz pregrabada de Jahvé, justo después de tu mensaje. Úsala solo cuando "
+            "el cliente muestre interés en el negocio (EXPLICACION_NEGOCIO) o en la membresía / inscripción de "
+            "socio (SUSCRIPCION). Máximo una por respuesta; no la anuncies si la herramienta dice que no se envió."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"ocasion": {"type": "string", "enum": sorted(voice_notes.TOOL_OCASIONES)}},
+            "required": ["ocasion"],
+        },
+    },
+}
+
 ALL_TOOLS = [
     PLAN_TOOL,
     NAME_TOOL,
@@ -1797,6 +1815,7 @@ ALL_TOOLS = [
     PRODUCT_RECEIVED_TOOL,
     REMINDERS_CONSENT_TOOL,
     BUSINESS_INTEREST_TOOL,
+    VOICE_NOTE_TOOL,
 ]
 
 BUSINESS_SEED_MESSAGE = (
@@ -3133,6 +3152,8 @@ async def _authorize_order(
     # Ya quedó en el historial arriba: remember=False para no duplicarlo.
     status = await _update_client(http_client, matched_phone, confirmation, "pedido", _order_folio(updated_order),
                                   remember=False)
+    if status == "enviado":
+        await voice_notes.request(http_client, matched_phone, voice_notes.Ocasion.PEDIDO_APROBADO)
     await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
     return (f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a "
             f"logística." + client_window.staff_note(status))
@@ -3582,6 +3603,7 @@ enrollment_flow.configure(
     remember=_remember_for_client,
     begin_course=lambda phone: _begin_share_course(phone),
     log_review=lambda text: storage.log_message(sales_coach.history_key(SALES_PHONE_NUMBER), "assistant", text),
+    voice=lambda http, phone: voice_notes.request(http, phone, voice_notes.Ocasion.NUEVO_DISTRIBUIDOR),
 )
 
 def _describe_outbound(payload: dict):
@@ -3787,6 +3809,12 @@ client_window.configure(
     first_name=lambda phone: ((client_ref.name_of(phone) or "").split() or [None])[0],
 )
 client_window.on_delivered("remision", belen_relay.on_remission_delivered)
+voice_notes.configure(
+    upload=lambda http, path: _upload_voice_media(http, path),
+    send_audio=lambda http, to, media_id: _raw_send_audio(http, to, media_id),
+    is_staff_role=lambda phone: _scrubs_for(phone),
+    in_window=client_window.in_window,
+)
 client_window.on_delivered("consulta_belen", belen_relay.on_answer_delivered)
 
 
@@ -4659,6 +4687,7 @@ async def run_executive_report_loop(http_client: httpx.AsyncClient) -> None:
 async def lifespan(app: FastAPI):
     app.state.http_client = OutboundLoggingClient(httpx.AsyncClient(timeout=30.0))
     storage.init_db()
+    voice_notes.validate()
     app.state.scheduler_task = asyncio.create_task(
         run_reminder_loop(app.state.http_client, WHATSAPP_API_URL, WHATSAPP_TOKEN)
     )
@@ -4755,8 +4784,11 @@ async def process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> N
     # La marca de "respuesta a staff" vive solo mientras se procesa este evento.
     token = _REPLY_TO.set(None)
     reminder_token = _STEP_REMINDER.set(None)
+    voice_token = voice_notes.start_turn()
     try:
         await _process_webhook_event(body, http_client)
+        # Notas de voz pedidas en este evento: después del texto del turno, nunca antes.
+        await voice_notes.flush(http_client)
         # Pruebas paso a paso: después de atender una pregunta o prueba real, recuerda en qué paso va.
         reminder = _STEP_REMINDER.get()
         if reminder:
@@ -4765,6 +4797,7 @@ async def process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> N
             except Exception:
                 logger.exception("No se pudo enviar el recordatorio de paso a %s.", reminder[0])
     finally:
+        voice_notes.end_turn(voice_token)
         _STEP_REMINDER.reset(reminder_token)
         _REPLY_TO.reset(token)
 
@@ -4800,6 +4833,13 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     sender_normalized = _normalize_phone(sender_phone)
     is_staff_number = sender_normalized in STAFF_PHONE_NUMBERS
     _REPLY_TO.set(sender_phone if is_staff_number else None)
+    followup_reply = first_contact = False
+    if not is_staff_number:
+        try:
+            followup_reply = storage.is_followup_reply(sender_phone)
+            first_contact = not storage.get_conversation(sender_phone, 1)
+        except Exception:
+            logger.exception("No se pudo revisar el historial para notas de voz.")
     try:
         # Registra la actividad (ventana de 24 h) y entrega reportes/comisiones que esperaban su respuesta.
         await network_commissions.on_inbound(http_client, sender_phone)
@@ -4807,6 +4847,8 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         await client_window.deliver_pending(http_client, sender_phone)
     except Exception:
         logger.exception("Error entregando pendientes a %s.", sender_phone)
+    if followup_reply:  # cliente inactivo que contesta al seguimiento (ya con ventana abierta)
+        await voice_notes.request(http_client, sender_phone, voice_notes.Ocasion.SEGUIMIENTO_CLIENTE_INACTIVO)
     if is_staff_number:
         try:
             await team_hours.on_staff_inbound(http_client, sender_phone)
@@ -5077,6 +5119,9 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     if await belen_relay.maybe_points_request(http_client, sender_phone, user_text):
         return
 
+    if first_contact:  # número nuevo que pasó el filtro de acceso: bienvenida después de la respuesta
+        await voice_notes.request(http_client, sender_phone, voice_notes.Ocasion.BIENVENIDA)
+
     bot_reply = await get_ai_response(http_client, sender_phone, user_text)
     logger.info("Respuesta generada por TEO para %s: %s", sender_phone, bot_reply)
 
@@ -5250,6 +5295,8 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
         return await _set_reminders_consent(sender_phone, **args)
     if name == "registrar_interes_negocio":
         return await _register_business_interest(sender_phone, **args)
+    if name == "enviar_nota_de_voz":
+        return await _request_voice_note(http_client, sender_phone, **args)
     if name == "registrar_id_distribuidor":
         return await _register_distributor_id(http_client, sender_phone, **args)
     if name == "cancelar_validacion_descuento":
@@ -5379,6 +5426,53 @@ async def send_whatsapp_message(http_client: httpx.AsyncClient, to: str, text: s
     if _hold_for_staff(to, "text", {"text": text}):
         return
     await _raw_send_text(http_client, to, text)
+
+
+async def _request_voice_note(http_client, sender_phone: str, ocasion: str = None, **_ignored) -> str:
+    """Herramienta `enviar_nota_de_voz`: solo EXPLICACION_NEGOCIO y SUSCRIPCION."""
+    target = voice_notes.TOOL_OCASIONES.get((ocasion or "").strip().upper())
+    if not target:
+        return "ERROR: solo puedo mandar las notas de voz EXPLICACION_NEGOCIO o SUSCRIPCION."
+    result = await voice_notes.request(http_client, sender_phone, target)
+    if result in ("en_cola", "enviado"):
+        return "OK: la nota de voz se manda justo después de tu mensaje."
+    return "No se mandó nota de voz esta vez; responde solo con texto y no la menciones."
+
+
+async def _upload_voice_media(http_client, path) -> str | None:
+    """Sube un .ogg (Opus) a Meta y devuelve su media_id, o None. El archivo vive en voice_notes/."""
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+    try:
+        response = await http_client.post(
+            WHATSAPP_MEDIA_URL, headers=headers,
+            data={"messaging_product": "whatsapp", "type": "audio/ogg"},
+            files={"file": (path.name, path.read_bytes(), "audio/ogg")},
+        )
+        if response.status_code >= 400:
+            logger.error("Error al subir nota de voz %s (%s).", path.name, response.status_code)
+            return None
+        return response.json().get("id")
+    except (httpx.HTTPError, OSError, ValueError):
+        logger.exception("Fallo al subir la nota de voz %s.", path.name)
+        return None
+
+
+async def _raw_send_audio(http_client, to: str, media_id: str) -> bool:
+    """Nota de voz (Opus/OGG con voice=true). Sin teléfonos en los logs."""
+    if not to or not media_id:
+        return False
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+    payload = {"messaging_product": "whatsapp", "to": to, "type": "audio",
+               "audio": {"id": media_id, "voice": True}}
+    try:
+        response = await http_client.post(WHATSAPP_API_URL, headers=headers, json=payload)
+        if response.status_code >= 400:
+            logger.error("Meta rechazó la nota de voz (%s).", response.status_code)
+            return False
+        return True
+    except httpx.HTTPError:
+        logger.exception("Fallo de red al enviar nota de voz.")
+        return False
 
 
 async def _raw_send_text(http_client: httpx.AsyncClient, to: str, text: str) -> bool:

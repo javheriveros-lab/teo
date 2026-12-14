@@ -345,6 +345,7 @@ def init_db() -> None:
         _init_review_tables(conn)
         _init_staff_onboarding(conn)
         _init_belen_relay(conn)
+        _init_voice_tables(conn)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS campaign_content (
@@ -3446,3 +3447,90 @@ def list_named_contacts(limit: int = 2000) -> list:
             "UNION ALL SELECT phone, full_name AS name FROM enrollments WHERE phone IS NOT NULL AND phone != '' "
             "AND full_name IS NOT NULL AND full_name != '' LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Notas de voz pregrabadas (voice_notes.py): caché de media_id y antirrepetición (teléfono solo como hash)
+# ---------------------------------------------------------------------------
+
+def _init_voice_tables(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS voice_media (
+            ogg TEXT PRIMARY KEY,
+            media_id TEXT NOT NULL,
+            uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS voice_note_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phone_hash TEXT NOT NULL,
+            ocasion TEXT NOT NULL,
+            sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_voice_note_log ON voice_note_log (phone_hash, ocasion)")
+
+
+def get_voice_media(ogg: str, max_age_days: float):
+    """media_id de Meta para este .ogg si se subió hace menos de max_age_days; si no, None."""
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT media_id FROM voice_media WHERE ogg = ? AND julianday('now') - julianday(uploaded_at) < ?",
+            (ogg, max_age_days),
+        ).fetchone()
+        return row["media_id"] if row else None
+
+
+def save_voice_media(ogg: str, media_id: str) -> None:
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO voice_media (ogg, media_id, uploaded_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(ogg) DO UPDATE SET media_id = excluded.media_id, uploaded_at = CURRENT_TIMESTAMP",
+            (ogg, media_id),
+        )
+
+
+def log_voice_note(phone_hash: str, ocasion: str) -> None:
+    with _connection() as conn:
+        conn.execute("INSERT INTO voice_note_log (phone_hash, ocasion) VALUES (?, ?)", (phone_hash, ocasion))
+
+
+def voice_note_sent_ever(phone_hash: str, ocasion: str) -> bool:
+    with _connection() as conn:
+        return conn.execute("SELECT 1 FROM voice_note_log WHERE phone_hash = ? AND ocasion = ? LIMIT 1",
+                            (phone_hash, ocasion)).fetchone() is not None
+
+
+def voice_note_sent_within(phone_hash: str, ocasion: str, hours: float) -> bool:
+    with _connection() as conn:
+        return conn.execute(
+            "SELECT 1 FROM voice_note_log WHERE phone_hash = ? AND ocasion = ? "
+            "AND (julianday('now') - julianday(sent_at)) * 24 < ? LIMIT 1",
+            (phone_hash, ocasion, hours),
+        ).fetchone() is not None
+
+
+def is_followup_reply(phone: str, idle_hours: float = 24) -> bool:
+    """¿Este mensaje entrante responde a un seguimiento enviado a un cliente inactivo?
+
+    Llamar ANTES de touch_inbound: el cliente llevaba más de idle_hours sin escribir y, desde su último mensaje,
+    le mandamos al menos un seguimiento (followup_log). Ambas fechas están en UTC (CURRENT_TIMESTAMP)."""
+    last10 = _digits10(phone)
+    if len(last10) < 10:
+        return False
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT last_at, (julianday('now') - julianday(last_at)) * 24 AS hours FROM inbound_activity "
+            "WHERE phone_last10 = ?", (last10,),
+        ).fetchone()
+        if not row or row["hours"] is None or row["hours"] <= idle_hours:
+            return False
+        return conn.execute(
+            "SELECT 1 FROM followup_log WHERE substr(phone, -10) = ? AND sent_at > ? LIMIT 1",
+            (last10, row["last_at"]),
+        ).fetchone() is not None

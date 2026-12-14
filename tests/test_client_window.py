@@ -320,3 +320,101 @@ class SecondBatchTests(ClientWindowTests.__bases__[0]):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AvisoPedidoTests(ClientWindowTests.__bases__[0]):
+    """Plantilla vigente teo_aviso_pedido: {{1}} nombre, {{2}} folio, {{3}} estado del flujo. {{3}} es siempre una
+    frase fija (client_window.ESTADOS): nunca montos, datos de salud ni teléfonos."""
+    setUpClass = ClientWindowTests.setUpClass
+    tearDown = ClientWindowTests.tearDown
+    texts_to_client = SecondBatchTests.texts_to_client
+    reply = SecondBatchTests.reply
+    enrollment = SecondBatchTests.enrollment
+    clinical = SecondBatchTests.clinical
+
+    def setUp(self):
+        ClientWindowTests.setUp(self)
+        os.environ["CLIENT_UPDATE_TEMPLATE"] = "teo_aviso_pedido"
+        set_last_inbound(CLIENTE, 30)                        # ventana cerrada: todo pasa por la plantilla
+
+    def template(self):
+        tpls = [p for p in self.http.to(CLIENTE) if p["type"] == "template"]
+        self.assertEqual(len(tpls), 1)
+        tpl = tpls[0]["template"]
+        self.assertEqual((tpl["name"], tpl["language"]["code"]), ("teo_aviso_pedido", "es_MX"))
+        params = [x["text"] for x in tpl["components"][0]["parameters"]]
+        self.assertEqual(len(params), 3)
+        self.assertNotIn(CLIENTE[-10:], " ".join(params))   # sin teléfono
+        return params
+
+    def test_remision_lista(self):
+        rid = storage.create_remission("media-123", "remisión", BELEN)
+        run(belen_relay._deliver_remission(self.http, rid, CLIENTE, {"id": 152, "product": "Biotic"}))
+        self.assertEqual(self.template()[1:], ["#152", client_window.ESTADOS["remision"]])
+
+    def test_cotizacion_de_envio_sin_montos(self):
+        storage.upsert_customer(CLIENTE, name="María López")
+        run(main._update_client(self.http, CLIENTE, "Opciones:\n- Estafeta: $189 (2 días)", "cotización de envío",
+                                "#152"))
+        params = self.template()
+        self.assertEqual(params, ["María", "#152", "ya tenemos la cotización de tu envío"])
+        self.assertNotIn("$", " ".join(params))
+
+    def test_revision_de_comprobante(self):
+        run(main._update_client(self.http, CLIENTE, "Revisamos tu comprobante y tuvimos un problema...", "pedido",
+                                "#152"))
+        self.assertEqual(self.template()[1:], ["#152", "ya revisamos tu comprobante de pago"])
+
+    def test_inscripcion_registrada(self):
+        eid = self.enrollment()
+        run(main._confirm_enrollment(self.http, CLIENTE, "48 horas"))
+        params = self.template()
+        self.assertEqual(params[1:], [f"#{eid}", "tu inscripción quedó registrada"])
+        self.assertNotIn("48", " ".join(params))
+
+    def test_respuesta_de_especialista_sin_salud(self):
+        case_id = self.clinical()
+        run(main._respond_clinical_case(self.http, CLIENTE, "tomar con alimentos"))
+        params = self.template()
+        self.assertEqual(params[1:], [f"#{case_id}", "ya tienes la respuesta de nuestro especialista"])
+        joined = " ".join(params).lower()
+        for health in ("alimentos", "rodilla", "dolor"):
+            self.assertNotIn(health, joined)
+        self.assertEqual(self.reply(), 1)                     # el detalle llega al responder
+        self.assertEqual(self.texts_to_client(), ["Alma revisó tu caso: tomar con alimentos"])
+
+    def test_consulta_de_puntos_sin_cifras(self):
+        rid = storage.create_points_request(CLIENTE, "¿cuántos puntos tengo?", "puntos")
+        run(belen_relay.answer_points(self.http, f"#{rid}", "1,250 puntos", BELEN))
+        params = self.template()
+        self.assertEqual(params[1:], [f"#{rid}", "ya tenemos la respuesta a tu consulta de puntos"])
+        self.assertNotIn("1,250", " ".join(params))
+
+    def test_consulta_de_comisiones_sin_monto(self):
+        rid = storage.create_points_request(CLIENTE, "¿cuánto llevo de comisiones?", "comisiones")
+        run(belen_relay.answer_commissions(self.http, f"#{rid}", "$3,400 este corte", BELEN))
+        params = self.template()
+        self.assertEqual(params[2], "ya tenemos la respuesta a tu consulta de comisiones")
+        self.assertNotIn("3,400", " ".join(params))
+
+    def test_sin_folio_real_dice_en_curso(self):
+        run(main._update_client(self.http, CLIENTE, "x", "pedido", "de tu compra"))
+        self.assertEqual(self.template()[1], "en curso")
+
+    def test_estado_explicito_y_tipo_desconocido(self):
+        self.assertEqual(client_window.estado_for("pedido", "remision"), client_window.ESTADOS["remision"])
+        self.assertEqual(client_window.estado_for("algo nuevo"), client_window.ESTADO_GENERICO)
+
+    def test_estados_seguros_para_meta(self):
+        for text in list(client_window.ESTADOS.values()) + [client_window.ESTADO_GENERICO]:
+            self.assertFalse(any(c.isdigit() for c in text), text)      # sin montos ni teléfonos
+            self.assertNotIn("$", text)
+            self.assertNotIn("\n", text)
+            self.assertNotIn("\t", text)
+
+    def test_puente_anterior_conserva_su_formato(self):
+        self.assertEqual(client_window.template_params("teo_actualizacion_pedido", "Ana", "pedido", "#1"),
+                         ["Ana", "pedido", "#1"])
+
+    def test_plantilla_declarada_para_la_herramienta(self):
+        self.assertIn("teo_aviso_pedido", channel_config.discover_templates())

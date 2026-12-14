@@ -2433,11 +2433,13 @@ def _order_folio(phone_or_order) -> str:
     return f"#{order['id']}" if order and order.get("id") else "de tu compra"
 
 
-async def _update_client(http_client, phone: str, text: str, tipo: str, folio: str, remember: bool = True) -> str:
+async def _update_client(http_client, phone: str, text: str, tipo: str, folio: str, remember: bool = True,
+                         estado: str = None) -> str:
     """Aviso al cliente que dispara el equipo (puede llegar >24 h después de su último mensaje): se envía, o se
-    guarda y se avisa con la plantilla teo_actualizacion_pedido (client_window). Devuelve el estado."""
+    guarda y se avisa con la plantilla de CLIENT_UPDATE_TEMPLATE (teo_aviso_pedido: {{3}} = estado del flujo, ver
+    client_window.ESTADOS). Devuelve el estado de entrega."""
     return await client_window.deliver(http_client, phone, "text", {"text": text}, tipo=tipo, folio=folio,
-                                       remember=remember)
+                                       remember=remember, estado=estado)
 
 
 async def _start_prepaid_purchase(http_client, sender_phone: str, order_id: int, producto: str, member) -> str:

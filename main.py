@@ -37,6 +37,7 @@ import pricing
 import sales_coach
 import shipping
 import storage
+import payment_guard
 import team_hours
 import voice_notes
 import vision
@@ -1894,7 +1895,7 @@ async def _save_customer_name(sender_phone: str, nombre: str = None) -> str:
         return "ERROR: no se recibió un nombre válido."
     nombre = nombre.strip()
     storage.upsert_customer(sender_phone, name=nombre)
-    logger.info("Nombre guardado (tool call) para %s: %s", sender_phone, nombre)
+    logger.info("Nombre guardado (tool call).")
     return f"OK: nombre guardado: {nombre}. Dirígete a partir de ahora a la persona por este nombre."
 
 
@@ -2239,6 +2240,13 @@ def _prepaid_line_for_control(order: dict) -> str:
             "confirmes.\n")
 
 
+def _duplicate_line_for_control(order: dict) -> str:
+    if not order.get("duplicate_of"):
+        return ""
+    return (f"⚠️ POSIBLE COMPROBANTE REUTILIZADO: coincide con el del pedido #{order['duplicate_of']}. Corrobóralo en "
+            f"la cuenta bancaria antes de confirmar.\n")
+
+
 async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict) -> None:
     customer = storage.get_customer(order["phone"])
     name = customer.get("name") if customer else None
@@ -2248,7 +2256,8 @@ async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict)
         f"Producto: {order.get('product') or 'no especificado'}\n"
         f"Monto esperado: {_control_amount(order)}\n"
         f"{_prepaid_line_for_control(order)}"
-        f"{_discount_line_for_control(order)}{enrollment_flow.control_line(order)}\n"
+        f"{_discount_line_for_control(order)}{enrollment_flow.control_line(order)}"
+        f"{_duplicate_line_for_control(order)}\n"
         f"Lectura automática del comprobante (solo apoyo, confirma en la cuenta bancaria real):\n"
         f"{order.get('vision_summary') or '(sin lectura disponible)'}\n\n"
         f"{_format_order_location(order)}\n\n"
@@ -2981,6 +2990,7 @@ async def _add_delivery_notes(sender_phone: str, notas: str = None) -> str:
 
 async def _start_enrollment(
     sender_phone: str,
+    http_client=None,
     numero_patrocinador: str = None,
     nombre_patrocinador: str = None,
     nombre_completo: str = None,
@@ -2999,12 +3009,12 @@ async def _start_enrollment(
         full_name=nombre_completo,
         age=edad,
     )
-    logger.info(
-        "Inscripción %s creada para %s (patrocinador=%s %s, nombre=%s, edad=%s)",
-        enrollment_id, sender_phone, nombre_patrocinador, numero_patrocinador, nombre_completo, edad,
-    )
+    logger.info("Inscripción %s creada.", enrollment_id)   # sin nombre, edad ni patrocinador en logs
+    if http_client is not None:
+        await enrollment_flow.ensure_privacy_notice(http_client, sender_phone, storage.get_enrollment(enrollment_id))
     return (
-        "OK: datos registrados. Ahora pídele que mande la foto de su INE (identificación oficial). "
+        "OK: datos registrados y YA le mandé el aviso de privacidad (para qué usamos su INE y cómo cuidarse de "
+        "estafas); no lo repitas. Ahora pídele que mande la foto de su INE (identificación oficial). "
         "Aclárale que esto es solo para que el equipo la revise, no es una verificación automática."
     )
 
@@ -3032,7 +3042,12 @@ async def _handle_enrollment_ine_photo(
     media_id = image_data.get("id")
     if not media_id:
         return
-    logger.info("Foto de INE recibida de %s (inscripción %s).", sender_phone, enrollment["id"])
+    if not enrollment.get("privacy_notice_at"):   # nunca se guarda una identificación antes del aviso
+        await enrollment_flow.ensure_privacy_notice(http_client, sender_phone, enrollment)
+        storage.log_message(sender_phone, "user", "[foto de identidad recibida antes del aviso; no se guardó]")
+        await send_whatsapp_message(http_client, sender_phone, enrollment_flow.PHOTO_BEFORE_NOTICE)
+        return
+    logger.info("Foto de INE recibida (inscripción %s).", enrollment["id"])
     storage.log_message(sender_phone, "user", "[foto de INE]")
     storage.set_enrollment_ine(enrollment["id"], media_id)
 
@@ -3047,7 +3062,12 @@ async def _handle_enrollment_face_photo(
     media_id = image_data.get("id")
     if not media_id:
         return
-    logger.info("Foto de rostro recibida de %s (inscripción %s).", sender_phone, enrollment["id"])
+    if not enrollment.get("privacy_notice_at"):   # nunca se guarda una identificación antes del aviso
+        await enrollment_flow.ensure_privacy_notice(http_client, sender_phone, enrollment)
+        storage.log_message(sender_phone, "user", "[foto de identidad recibida antes del aviso; no se guardó]")
+        await send_whatsapp_message(http_client, sender_phone, enrollment_flow.PHOTO_BEFORE_NOTICE)
+        return
+    logger.info("Foto de rostro recibida (inscripción %s).", enrollment["id"])
     storage.log_message(sender_phone, "user", "[foto de rostro]")
     storage.set_enrollment_face(enrollment["id"], media_id)
 
@@ -3089,6 +3109,7 @@ async def _authorize_order(
     tiempo_entrega_estimado: str = None,
     motivo_rechazo: str = None,
     aprobado_por: str = None,
+    corroborado: bool = False,
 ) -> str:
     """Ejecutado solo desde el flujo del número de control humano (`_handle_control_message`),
     nunca desde la conversación con el cliente."""
@@ -3114,6 +3135,14 @@ async def _authorize_order(
         # confirmación de una compra fuera de horario (productos ya pagados, envío aún sin cotizar ni pagar).
         return (f"El pedido de {client_ref.label(order)} sigue en cotización de envío y no tiene un pago por revisar; "
                 f"no autoricé ni rechacé nada. Cuando el cliente mande su comprobante te llega para confirmarlo.")
+    if aprobado and order.get("duplicate_of") and not corroborado:
+        # Posible pago duplicado: no basta un "confirmado"; Control debe decir que ya lo corroboró en el banco.
+        return (f"⛔ No lo autoricé: el comprobante del pedido #{order['id']} ({client_ref.label(order)}) coincide con "
+                f"el del pedido #{order['duplicate_of']} (posible pago duplicado). Corrobora en la cuenta bancaria que "
+                f"este depósito es OTRO y distinto (Araceli ya recibió la alerta). Si lo es, responde: EJEMPLO: "
+                f"\"confirmado #{order['id']}, corroborado\". Si no, recházalo con el motivo.")
+    if aprobado and order.get("duplicate_of"):
+        logger.info("Pago marcado como duplicado CORROBORADO por Control (orden %s).", order["id"])
     is_enrollment = order.get("kind") == "inscripcion"
     team_hours.resolve(matched_phone, "control")
     if aprobado and order.get("prepaid") and not order.get("products_paid_at"):
@@ -3189,8 +3218,10 @@ async def _authorize_order(
     await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
     if status == "enviado":  # después de la confirmación y de la calibración del plan
         await voice_notes.request(http_client, matched_phone, voice_notes.Ocasion.PEDIDO_APROBADO)
+    duplicate_note = (f" (Autorizado con corroboración: su comprobante coincidía con el del pedido "
+                      f"#{order['duplicate_of']}.)" if order.get("duplicate_of") else "")
     return (f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a "
-            f"logística." + client_window.staff_note(status))
+            f"logística." + client_window.staff_note(status) + duplicate_note)
 
 
 AUTHORIZE_ORDER_TOOL = {
@@ -3216,6 +3247,12 @@ AUTHORIZE_ORDER_TOOL = {
                 "motivo_rechazo": {
                     "type": "string",
                     "description": "Motivo breve del rechazo, solo si aprobado=false.",
+                },
+                "corroborado": {
+                    "type": "boolean",
+                    "description": ("true SOLO si el humano dice explícitamente que ya corroboró en el banco un pago "
+                                    "marcado como posible duplicado (ej. \"confirmado #12, corroborado\"). Nunca lo "
+                                    "supongas."),
                 },
             },
             "required": ["telefono_cliente", "aprobado"],
@@ -3641,6 +3678,8 @@ enrollment_flow.configure(
     staff_phones=STAFF_PHONE_NUMBERS,
     remember=_remember_for_client,
     begin_course=lambda phone: _begin_share_course(phone),
+    deliver=lambda http, phone, text, tipo, folio: client_window.deliver(http, phone, "text", {"text": text},
+                                                                        tipo=tipo, folio=folio),
     log_review=lambda text: storage.log_message(sales_coach.history_key(SALES_PHONE_NUMBER), "assistant", text),
     voice=lambda http, phone: voice_notes.request(http, phone, voice_notes.Ocasion.NUEVO_DISTRIBUIDOR),
 )
@@ -3848,6 +3887,13 @@ client_window.configure(
     first_name=lambda phone: ((client_ref.name_of(phone) or "").split() or [None])[0],
 )
 client_window.on_delivered("remision", belen_relay.on_remission_delivered)
+payment_guard.configure(
+    send_text=lambda http, to, text: send_whatsapp_message(http, to, text),
+    send_image=lambda http, to, media_id, caption: _send_staff_image(http, to, media_id, caption),
+    araceli=ARA_PHONE_NUMBER,
+    label=lambda order: client_ref.label(order),
+    amount=lambda order: _control_amount(order),
+)
 voice_notes.configure(
     upload=lambda http, path: _upload_voice_media(http, path),
     send_audio=lambda http, to, media_id: _raw_send_audio(http, to, media_id),
@@ -4456,18 +4502,32 @@ async def _handle_payment_proof(
     media_id = image_data.get("id")
     if not media_id:
         return
+    # Reclamo atómico: si llegan dos fotos casi juntas, solo una pasa a Control; la otra es comprobante extra.
+    if not storage.claim_order_proof(order["id"], media_id):
+        await _handle_extra_payment_proof(http_client, sender_phone, image_data, storage.get_order(order["id"]))
+        return
 
-    logger.info("Comprobante de pago recibido de %s (media id %s, orden %s).", sender_phone, media_id, order["id"])
+    logger.info("Comprobante de pago recibido (orden %s).", order["id"])
     storage.log_message(sender_phone, "user", "[comprobante de pago]")
 
+    image_bytes = None
     try:
         image_bytes = await _download_whatsapp_media(http_client, media_id)
         mime_type = image_data.get("mime_type", "image/jpeg").split(";")[0]
         vision_summary = await vision.analyze_payment_proof(http_client, image_bytes, mime_type)
     except Exception:
-        logger.exception("Error al analizar el comprobante de pago de %s.", sender_phone)
+        logger.exception("Error al analizar el comprobante de pago de la orden %s.", order["id"])
         vision_summary = "No se pudo leer la imagen automáticamente; un humano deberá revisarla directamente."
 
+    # Huella del comprobante: ¿esta misma imagen o referencia ya se usó en otro pedido?
+    proof_hash = payment_guard.fingerprint(image_bytes)
+    reference = payment_guard.extract_reference(vision_summary)
+    match = storage.find_proof_match(order["id"], proof_hash, reference)
+    if not match and order.get("products_paid_at") and (
+            (proof_hash and proof_hash == order.get("proof_hash"))
+            or (reference and reference == order.get("proof_reference"))):
+        match = order   # compra fuera de horario: el comprobante de los productos no paga también el envío
+    storage.set_proof_fingerprint(order["id"], proof_hash or "sin_huella", reference, match["id"] if match else None)
     storage.set_order_proof(order["id"], media_id, vision_summary)
     storage.mark_order_in_review(order["id"])
     if order.get("kind") != "inscripcion":
@@ -4475,6 +4535,9 @@ async def _handle_payment_proof(
     enrollment_flow.on_proof_received(order)
     updated_order = storage.get_order(order["id"])
     await _forward_order_to_control(http_client, updated_order)
+    if match:
+        logger.warning("Comprobante reutilizado: orden %s coincide con la orden %s.", order["id"], match["id"])
+        await payment_guard.alert_araceli(http_client, updated_order, "reutilizado", match)
 
     turn = team_hours.turn_if_unavailable(sender_phone, "control", "pago", order["id"])
     if turn:
@@ -4492,6 +4555,82 @@ async def _handle_payment_proof(
     _history_add(sender_phone, "assistant", reply)
     storage.log_message(sender_phone, "assistant", reply)
     await send_whatsapp_message(http_client, sender_phone, reply)
+
+
+async def _download_quietly(http_client, media_id: str):
+    try:
+        return await _download_whatsapp_media(http_client, media_id)
+    except Exception:
+        logger.exception("No se pudo descargar una imagen para revisar si es un comprobante repetido.")
+        return None
+
+
+async def _reply_payment_note(http_client, sender_phone: str, user_label: str, reply: str) -> None:
+    storage.log_message(sender_phone, "user", user_label)
+    _history_add(sender_phone, "user", user_label)
+    _history_add(sender_phone, "assistant", reply)
+    storage.log_message(sender_phone, "assistant", reply)
+    await send_whatsapp_message(http_client, sender_phone, reply)
+
+
+async def _handle_extra_payment_proof(http_client, sender_phone: str, image_data: dict, order: dict) -> None:
+    """Otra foto cuando su pedido YA tiene un comprobante en revisión: nunca se manda otra vez a Control ni se
+    cobra doble. Mismo comprobante (o el primero aún procesándose) → solo se le confirma; otro distinto →
+    posible segundo pago: se le tranquiliza y se alerta a Araceli (una vez por ráfaga)."""
+    media_id = (image_data or {}).get("id")
+    if not media_id or not order:
+        return
+    folio = _order_folio(order)
+    current_hash = order.get("proof_hash")
+    new_hash = payment_guard.fingerprint(await _download_quietly(http_client, media_id)) if current_hash else None
+    if current_hash is None or (new_hash and new_hash == current_hash):
+        logger.info("Comprobante repetido de la orden %s: ya está en revisión.", order["id"])
+        await _reply_payment_note(
+            http_client, sender_phone, "[comprobante de pago repetido]",
+            f"Ya tengo tu comprobante del pedido {folio} y está en revisión con nuestro equipo 🙌 No hace falta "
+            f"mandarlo de nuevo ni volver a pagar. En cuanto lo confirmen te aviso por aquí.")
+        return
+    await payment_guard.alert_araceli(http_client, order, "segundo_comprobante", media_id=media_id)
+    await _reply_payment_note(
+        http_client, sender_phone, "[otro comprobante de pago]",
+        f"Ya tengo un comprobante de tu pedido {folio} en revisión, así que no hace falta volver a pagar 🙏 Si "
+        f"hiciste un segundo pago, no te preocupes: ya le avisé a nuestro equipo para revisarlo y te contactamos por "
+        f"este mismo chat.")
+
+
+async def _handle_proof_after_authorized(http_client, sender_phone: str, image_data: dict) -> bool:
+    """Foto que no corresponde a ningún pedido en curso: si es un comprobante ya registrado, o un pago poco
+    después de que su pedido quedó autorizado, se atiende aquí (True). Si no, sigue como foto normal (False)."""
+    media_id = (image_data or {}).get("id")
+    if not media_id:
+        return False
+    image_bytes = await _download_quietly(http_client, media_id)
+    proof_hash = payment_guard.fingerprint(image_bytes)
+    known = storage.find_order_by_proof_hash(sender_phone, proof_hash) if proof_hash else None
+    if known:
+        state = "ya está confirmado ✅" if known.get("status") == "autorizado" else "ya quedó registrado"
+        await _reply_payment_note(
+            http_client, sender_phone, "[comprobante de pago repetido]",
+            f"Ese comprobante ya lo tengo registrado en tu pedido {_order_folio(known)} y {state}. No hace falta "
+            f"volver a mandarlo ni volver a pagar.")
+        return True
+    order = storage.recently_authorized_order(sender_phone, payment_guard.RECENT_AUTHORIZED_HOURS)
+    if not order or not image_bytes:
+        return False
+    try:
+        mime_type = image_data.get("mime_type", "image/jpeg").split(";")[0]
+        summary = await vision.analyze_payment_proof(http_client, image_bytes, mime_type)
+    except Exception:
+        logger.exception("No se pudo leer una posible foto de pago (orden %s).", order["id"])
+        return False
+    if not payment_guard.looks_like_payment(summary):
+        return False
+    await payment_guard.alert_araceli(http_client, order, "pago_tras_autorizado", media_id=media_id)
+    await _reply_payment_note(
+        http_client, sender_phone, "[comprobante de pago tras pedido autorizado]",
+        f"Tu pedido {_order_folio(order)} ya quedó pagado y confirmado ✅ No hace falta volver a pagar. Si hiciste "
+        f"otro pago, no te preocupes: ya le avisé a nuestro equipo para revisarlo y te contactamos por este mismo chat.")
+    return True
 
 
 async def _save_weekly_plan(
@@ -4743,6 +4882,7 @@ async def lifespan(app: FastAPI):
     app.state.commission_task = asyncio.create_task(network_commissions.run_commission_loop(app.state.http_client))
     app.state.hours_task = asyncio.create_task(team_hours.run_hours_loop(app.state.http_client))
     app.state.quote_watch_task = asyncio.create_task(run_quote_watch_loop(app.state.http_client))
+    app.state.identity_retention_task = asyncio.create_task(enrollment_flow.run_retention_loop())
     app.state.coach_task = asyncio.create_task(
         sales_coach.run_coach_loop(
             app.state.http_client, WHATSAPP_API_URL, WHATSAPP_TOKEN, SALES_PHONE_NUMBER,
@@ -4760,6 +4900,7 @@ async def lifespan(app: FastAPI):
     app.state.commission_task.cancel()
     app.state.hours_task.cancel()
     app.state.quote_watch_task.cancel()
+    app.state.identity_retention_task.cancel()
     await app.state.http_client.aclose()
 
 
@@ -5121,13 +5262,15 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         identity_enrollment = storage.get_identity_pending_enrollment(sender_phone)
         if active_order and active_order.get("status") == "pendiente_pago" and not active_order.get("proof_media_id"):
             await _handle_payment_proof(http_client, sender_phone, message.get("image", {}), active_order)
+        elif active_order and active_order.get("status") == "en_revision":
+            await _handle_extra_payment_proof(http_client, sender_phone, message.get("image", {}), active_order)
         elif identity_enrollment:
             await enrollment_flow.on_identity_photo(http_client, sender_phone, message.get("image", {}), identity_enrollment)
         elif active_enrollment and not active_enrollment.get("ine_media_id"):
             await _handle_enrollment_ine_photo(http_client, sender_phone, message.get("image", {}), active_enrollment)
         elif active_enrollment and not active_enrollment.get("face_media_id"):
             await _handle_enrollment_face_photo(http_client, sender_phone, message.get("image", {}), active_enrollment)
-        else:
+        elif not await _handle_proof_after_authorized(http_client, sender_phone, message.get("image", {})):
             await _handle_bottle_photo(http_client, sender_phone)
         return
 
@@ -5158,6 +5301,8 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     if await belen_relay.maybe_points_request(http_client, sender_phone, user_text):
         return
 
+    await _ensure_identity_notice(http_client, sender_phone)
+
     if first_contact:  # número nuevo que pasó el filtro de acceso: bienvenida después de la respuesta
         await voice_notes.request(http_client, sender_phone, voice_notes.Ocasion.BIENVENIDA)
 
@@ -5165,6 +5310,17 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     logger.info("Respuesta generada por TEO para %s: %s", sender_phone, bot_reply)
 
     await send_whatsapp_message(http_client, sender_phone, bot_reply)
+
+
+async def _ensure_identity_notice(http_client, sender_phone: str) -> None:
+    """Alta que espera INE/selfie sin aviso de privacidad (p. ej. el invitado respondió a la plantilla de alta):
+    el aviso sale ANTES de que TEO le conteste o le pida cualquier foto."""
+    try:
+        enrollment = storage.get_identity_pending_enrollment(sender_phone) or storage.get_active_enrollment(sender_phone)
+        if enrollment and not (enrollment.get("ine_media_id") and enrollment.get("face_media_id")):
+            await enrollment_flow.ensure_privacy_notice(http_client, sender_phone, enrollment)
+    except Exception:
+        logger.exception("No se pudo revisar el aviso de privacidad de un alta.")
 
 
 async def _passes_access_filter(http_client, sender_phone: str, text: str, referral, log_text: str) -> bool:
@@ -5301,7 +5457,7 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
     if name == "agregar_referencia_envio":
         return await _add_delivery_notes(sender_phone, **args)
     if name == "iniciar_inscripcion":
-        return await _start_enrollment(sender_phone, **args)
+        return await _start_enrollment(sender_phone, http_client=http_client, **args)
     if name == "iniciar_alta_patrocinada":
         return await enrollment_flow.start_sponsored(http_client, sender_phone, **args)
     if name == "registrar_datos_nuevo_socio":

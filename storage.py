@@ -245,6 +245,13 @@ def init_db() -> None:
         ):
             _ensure_column(conn, "enrollments", column, ddl)
         _ensure_column(conn, "orders", "kind", "kind TEXT NOT NULL DEFAULT 'pedido'")
+        # Comprobantes: huella de la imagen y referencia bancaria (detección de pagos duplicados/reutilizados).
+        for column, ddl in (("proof_hash", "proof_hash TEXT"), ("proof_reference", "proof_reference TEXT"),
+                            ("duplicate_of", "duplicate_of INTEGER")):
+            _ensure_column(conn, "orders", column, ddl)
+        # Aviso de privacidad mostrado antes de pedir INE/selfie.
+        _ensure_column(conn, "enrollments", "privacy_notice_at", "privacy_notice_at TEXT")
+        _ensure_column(conn, "enrollments", "identity_purged_at", "identity_purged_at TEXT")
         _ensure_column(conn, "orders", "enrollment_id", "enrollment_id INTEGER")
         for column, ddl in (
             ("member_since", "member_since TEXT"),
@@ -3534,3 +3541,95 @@ def is_followup_reply(phone: str, idle_hours: float = 24) -> bool:
             "SELECT 1 FROM followup_log WHERE substr(phone, -10) = ? AND sent_at > ? LIMIT 1",
             (last10, row["last_at"]),
         ).fetchone() is not None
+
+
+# ---------------------------------------------------------------------------
+# Pagos duplicados (payment_guard.py): reclamo atómico del comprobante, huellas y alertas sin spam
+# ---------------------------------------------------------------------------
+
+def claim_order_proof(order_id: int, media_id: str) -> bool:
+    """Toma el comprobante de un pedido en 'pendiente_pago' de forma atómica (pasa a 'en_revision').
+    Si llegan dos fotos casi al mismo tiempo, solo una gana; la otra ve el pedido ya en revisión."""
+    with _connection() as conn:
+        cur = conn.execute(
+            "UPDATE orders SET proof_media_id = ?, status = 'en_revision', updated_at = CURRENT_TIMESTAMP "
+            "WHERE id = ? AND status = 'pendiente_pago' AND proof_media_id IS NULL",
+            (media_id, order_id),
+        )
+        return cur.rowcount > 0
+
+
+def set_proof_fingerprint(order_id: int, proof_hash: str = None, reference: str = None,
+                          duplicate_of: int = None) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE orders SET proof_hash = ?, proof_reference = ?, duplicate_of = ? WHERE id = ?",
+                     (proof_hash, reference, duplicate_of, order_id))
+
+
+def find_proof_match(order_id: int, proof_hash: str = None, reference: str = None):
+    """Otro pedido (de cualquier cliente) con la misma imagen de comprobante o la misma referencia bancaria."""
+    if not proof_hash and not reference:
+        return None
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE id != ? AND ((? IS NOT NULL AND proof_hash = ?) OR "
+            "(? IS NOT NULL AND proof_reference = ?)) ORDER BY id DESC LIMIT 1",
+            (order_id, proof_hash, proof_hash, reference, reference),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def find_order_by_proof_hash(phone: str, proof_hash: str):
+    """Pedido de este cliente que ya tiene registrado exactamente este comprobante (reenvío)."""
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE substr(phone, -10) = ? AND proof_hash = ? ORDER BY id DESC LIMIT 1",
+            (_digits10(phone), proof_hash),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def recently_authorized_order(phone: str, hours: float):
+    """Último pedido autorizado de este cliente dentro de las últimas `hours` horas."""
+    with _connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE substr(phone, -10) = ? AND status = 'autorizado' "
+            "AND updated_at >= datetime('now', ?) ORDER BY id DESC LIMIT 1",
+            (_digits10(phone), f"-{float(hours)} hours"),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def payment_alert_once(alert_key: str, gap_minutes: float) -> bool:
+    """True si toca mandar esta alerta (no se mandó la misma en los últimos `gap_minutes`)."""
+    with _connection() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS payment_alerts (alert_key TEXT PRIMARY KEY, sent_at TEXT NOT NULL)")
+        cur = conn.execute(
+            "INSERT INTO payment_alerts (alert_key, sent_at) VALUES (?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(alert_key) DO UPDATE SET sent_at = CURRENT_TIMESTAMP "
+            "WHERE payment_alerts.sent_at <= datetime('now', ?)",
+            (alert_key, f"-{float(gap_minutes)} minutes"),
+        )
+        return cur.rowcount > 0
+
+
+def mark_privacy_notice(enrollment_id: int) -> None:
+    with _connection() as conn:
+        conn.execute("UPDATE enrollments SET privacy_notice_at = CURRENT_TIMESTAMP WHERE id = ? "
+                     "AND privacy_notice_at IS NULL", (enrollment_id,))
+
+
+def purge_identity_media(days: float) -> int:
+    """Quita ine_media_id/face_media_id de altas cerradas (activo, rechazado, pago rechazado, o del flujo anterior
+    ya confirmado/rechazado) o abandonadas, sin movimiento en `days` días. Nunca las que están en revisión."""
+    with _connection() as conn:
+        cur = conn.execute(
+            "UPDATE enrollments SET ine_media_id = NULL, face_media_id = NULL, "
+            "identity_purged_at = CURRENT_TIMESTAMP "
+            "WHERE (ine_media_id IS NOT NULL OR face_media_id IS NOT NULL) "
+            "AND COALESCE(flow_stage, '') != 'revision_identidad' "
+            "AND NOT (flow_stage IS NULL AND status = 'enviado') "
+            "AND COALESCE(updated_at, created_at) <= datetime('now', ?)",
+            (f"-{float(days)} days",),
+        )
+        return cur.rowcount

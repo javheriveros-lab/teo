@@ -313,11 +313,14 @@ class Disparadores(Base):
         async def ping(http, enrollment):
             return None
 
+        async def deliver(http, phone, text, tipo, folio):
+            return "enviado"
+
         for origin, expected in (("directo", [CLIENTE]), ("patrocinador", [])):
             calls.clear()
             enrollment = {"id": 1, "origin": origin, "full_name": "Ana Prueba", "phone": "5215590001111",
                           "address": "x"}
-            with mock.patch.dict(enrollment_flow._cfg, {"voice": voice}), \
+            with mock.patch.dict(enrollment_flow._cfg, {"voice": voice, "deliver": deliver}), \
                     mock.patch.object(enrollment_flow, "_say", say), \
                     mock.patch.object(enrollment_flow, "send_ping", ping), \
                     mock.patch.object(enrollment_flow.storage, "get_enrollment_by_order", return_value=enrollment), \

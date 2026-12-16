@@ -13,7 +13,9 @@ Separación de responsabilidades: el pago lo confirma Control (Ara/Benjamín) co
 la identidad y el alta las aprueba Belén o Yeni con `revisar_alta_socio`. Las cifras (cuota, regalo,
 descuento) salen de pricing.py, nunca del modelo. main.py inyecta los envíos con `configure()`.
 """
+import asyncio
 import logging
+import os
 import re
 
 import httpx
@@ -41,6 +43,7 @@ _cfg = {
     "remember": None,           # (phone, text) -> None: deja el mensaje en el historial del cliente
     "begin_course": None,       # (phone) -> str | None: contenido del día 1 del curso
     "log_review": None,         # (text) -> None: deja el paquete en el historial de Belén
+    "deliver": None,            # async (http, phone, text, tipo, folio) -> 'enviado'|'en_espera'|'error' (ventana 24 h)
     "voice": None,              # async (http, phone) -> str: nota de voz NUEVO_DISTRIBUIDOR (voice_notes)
 }
 
@@ -147,6 +150,38 @@ def ping_text(prospect_name: str, sponsor_name: str) -> str:
         f"1) Foto clara de tu INE/Identificación por el frente. 2) Una selfie sosteniendo tu identificación al "
         f"lado de tu rostro."
     )
+
+
+# Aviso de privacidad y anti-estafa: SIEMPRE sale antes de pedir (o de aceptar) la INE y la selfie.
+PRIVACY_NOTICE = (
+    "🔒 *Antes de validar tu identidad, lee esto, por favor:*\n"
+    "• Te vamos a pedir una foto de tu INE por el frente y una selfie sosteniéndola. Las usamos *solo* para "
+    "confirmar que eres tú y activar tu alta como socio de I'AM. No haremos mal uso de tu información personal.\n"
+    "• Solo las revisa el equipo de altas de I'AM.\n"
+    f"• Para tu seguridad: este es el WhatsApp oficial de TEO ({TEO_DISPLAY_NUMBER}). Nunca te vamos a pedir "
+    "contraseñas, códigos de verificación (de WhatsApp o del banco), tu NIP ni los datos de tu tarjeta. Si alguien "
+    "te los pide a nombre de I'AM, no los compartas.\n"
+    "• Cualquier duda o aclaración se resuelve aquí mismo, en este chat."
+)
+
+
+def privacy_notice() -> str:
+    """Aviso anti-estafa + (cuando I'AM lo defina) el enlace al aviso de privacidad oficial (PRIVACY_NOTICE_URL)."""
+    url = (os.environ.get("PRIVACY_NOTICE_URL") or "").strip()
+    return PRIVACY_NOTICE + (f"\n• Aviso de privacidad completo de I'AM: {url}" if url else "")
+PHOTO_BEFORE_NOTICE = ("Por tu seguridad, no guardé la foto que me mandaste antes de este aviso. Si estás de acuerdo, "
+                       "vuélveme a mandar 1) la foto de tu INE por el frente y 2) una selfie sosteniéndola al lado de "
+                       "tu rostro.")
+
+
+async def ensure_privacy_notice(http, phone: str, enrollment: dict) -> bool:
+    """Manda el aviso de privacidad si esta alta aún no lo tiene. Devuelve True si lo mandó ahora."""
+    if not enrollment or enrollment.get("privacy_notice_at"):
+        return False
+    await _say(http, phone, privacy_notice())
+    storage.mark_privacy_notice(enrollment["id"])
+    logger.info("Aviso de privacidad enviado (alta %s).", enrollment["id"])
+    return True
 
 
 ADDRESS_REQUEST = "tu dirección completa (calle, número, colonia, código postal y ciudad)"
@@ -273,7 +308,9 @@ async def send_ping(http, enrollment: dict) -> bool:
     message_id = await _post(http, template)
     if not message_id:
         message_id = await _post(http, {"messaging_product": "whatsapp", "to": to, "type": "text",
-                                        "text": {"body": ping_text(name, sponsor_name)}})
+                                        "text": {"body": privacy_notice() + "\n\n" + ping_text(name, sponsor_name)}})
+        if message_id:
+            storage.mark_privacy_notice(enrollment["id"])
     storage.set_enrollment_ping(enrollment["id"], message_id)
     if message_id:
         logger.info("Ping de alta enviado a %s (alta %s, msg %s).", to, enrollment["id"], message_id)
@@ -476,9 +513,25 @@ async def on_payment_approved(http, order: dict, approver_phone: str = None) -> 
     enrollment = storage.get_enrollment(enrollment["id"])
     payer = order["phone"]
     if enrollment["origin"] == "directo":
-        await _say(http, payer, identity_request_text((enrollment.get("full_name") or "").split(" ")[0] or None,
-                                                      needs_address=not enrollment.get("address")))
-        # Solo aquí: el aspirante pagó su propia alta (está en conversación). Si pagó el patrocinador, no hay audio.
+        request = identity_request_text((enrollment.get("full_name") or "").split(" ")[0] or None,
+                                        needs_address=not enrollment.get("address"))
+        if _cfg["deliver"]:
+            # Control puede confirmar horas después: respeta la ventana de 24 h. Si está cerrada, aviso y solicitud
+            # quedan guardados EN ESE ORDEN y se entregan cuando el aspirante responda (antes de cualquier foto).
+            folio = f"#{order['id']}"
+            status = "enviado"
+            if not enrollment.get("privacy_notice_at"):
+                status = await _cfg["deliver"](http, payer, privacy_notice(), "inscripción", folio)
+                if status != "error":
+                    storage.mark_privacy_notice(enrollment["id"])
+            status = await _cfg["deliver"](http, payer, request, "inscripción", folio)
+            if status == "en_espera":
+                return ("Pago de inscripción autorizado. El aspirante no ha escrito en 24 h: el aviso de privacidad y la "
+                        "solicitud de INE y selfie quedaron guardados y le llegan en cuanto responda.")
+        else:
+            await ensure_privacy_notice(http, payer, enrollment)
+            await _say(http, payer, request)
+        # Solo aquí (y solo si salió ahora; voice_notes revisa la ventana): el aspirante pagó su propia alta (está en conversación). Si pagó el patrocinador, no hay audio.
         if _cfg["voice"]:
             await _cfg["voice"](http, payer)
         return "Pago de inscripción autorizado. Ya le pedí su INE y su selfie al aspirante."
@@ -506,6 +559,12 @@ async def on_payment_rejected(http, order: dict, motivo: str = None) -> None:
 async def on_identity_photo(http, sender_phone: str, image_data: dict, enrollment: dict) -> None:
     media_id = (image_data or {}).get("id")
     if not media_id:
+        return
+    if not enrollment.get("privacy_notice_at"):
+        # p. ej. respondió a la plantilla de alta con su INE: primero el aviso, y la foto no se guarda.
+        await ensure_privacy_notice(http, sender_phone, enrollment)
+        storage.log_message(sender_phone, "user", "[foto de identidad recibida antes del aviso; no se guardó]")
+        await _say(http, sender_phone, PHOTO_BEFORE_NOTICE)
         return
     if not enrollment.get("ine_media_id"):
         # El número real con que escribe (Meta lo entrega como 521…) pasa a ser el de su alta.
@@ -574,7 +633,7 @@ async def review(http, telefono_aspirante: str = None, accion: str = None, motiv
                                      face_media_id=None, status="recopilando")
         await _say(http, phone, f"{first + ', ' if first else ''}necesitamos que nos reenvíes tus fotos: {motivo}. "
                                 f"Mándame de nuevo 1) tu INE por el frente y 2) una selfie sosteniéndola al lado de "
-                                f"tu rostro.")
+                                f"tu rostro. Recuerda: solo las usamos para validar tu identidad.")
         return f"Listo, le pedí a {name} que reenvíe sus fotos."
 
     if accion == "rechazar":
@@ -693,3 +752,33 @@ def pending_reviews_text() -> str:
     return "ALTAS DE SOCIO EN REVISIÓN DE IDENTIDAD: " + "; ".join(
         f"{e.get('full_name') or 'sin nombre'}, patrocinador "
         f"{e.get('sponsor_name') or e.get('sponsor_distributor_number') or 'directo'}" for e in pending)
+
+
+# ---------------------------------------------------------------------------
+# Retención mínima de fotos de identidad (INE y selfie)
+# ---------------------------------------------------------------------------
+
+def retention_days() -> float:
+    try:
+        return float(os.environ.get("INE_RETENTION_DAYS") or 30)
+    except ValueError:
+        return 30.0
+
+
+def purge_identity_photos() -> int:
+    """Borra las referencias a INE/selfie de altas cerradas (activas o rechazadas) o abandonadas hace más de
+    INE_RETENTION_DAYS. Nunca toca un alta en revisión. Solo registra cuántas se limpiaron."""
+    purged = storage.purge_identity_media(retention_days())
+    if purged:
+        logger.info("Retención de identidad: se borraron las fotos de %d alta(s).", purged)
+    return purged
+
+
+async def run_retention_loop(check_hours: float = 6) -> None:
+    logger.info("Loop de retención de fotos de identidad iniciado (%g días).", retention_days())
+    while True:
+        try:
+            purge_identity_photos()
+        except Exception:
+            logger.exception("Error en la retención de fotos de identidad.")
+        await asyncio.sleep(check_hours * 3600)

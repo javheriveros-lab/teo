@@ -86,6 +86,8 @@ ROLE_GUIDES = {
     "direccion": ("Dirección", [
         "🩺 *Casos clínicos:* te escalo los casos delicados; respóndeme con el nombre del cliente y tu "
         "recomendación técnica y se la transmito con cuidado.",
+        "📦 *Productos:* pregúntame para qué sirve o cómo funciona cualquier producto (EJEMPLO: \"¿para qué "
+        "sirve Control One?\") y te lo explico directo con su ficha.",
         "📈 Recibes los avisos de inventario.",
     ]),
     "capacitacion": ("Capacitación", [

@@ -130,7 +130,6 @@ def location_key(order: dict) -> str:
 def customer_label(order: dict) -> str:
     customer = storage.get_customer(order["phone"]) or {}
     profile = storage.get_verified_profile(order["phone"]) or {}
-    name = customer.get("name") or profile.get("name") or "sin nombre"
     eid = customer.get("empresario_id") or profile.get("empresario_id")
     return client_ref.label({**order, "phone": order["phone"]}) + (f" · ID {eid}" if eid else "")
 

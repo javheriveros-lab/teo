@@ -859,24 +859,6 @@ def approve_quote(phone: str, options_json_override: str = None) -> dict:
         return dict(updated)
 
 
-def reject_quote(phone: str, motivo: str = None) -> dict:
-    with _connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM orders WHERE phone = ? AND status = 'cotizacion_pendiente_aprobacion' "
-            "ORDER BY id DESC LIMIT 1",
-            (phone,),
-        ).fetchone()
-        if not row:
-            return None
-        conn.execute(
-            "UPDATE orders SET status = 'rechazado', rejection_reason = ?, updated_at = CURRENT_TIMESTAMP "
-            "WHERE id = ?",
-            (motivo, row["id"]),
-        )
-        updated = conn.execute("SELECT * FROM orders WHERE id = ?", (row["id"],)).fetchone()
-        return dict(updated)
-
-
 def set_shipping_choice(order_id: int, choice_label: str, cost, eta: str = None) -> None:
     """Etapa 2 arranca aquí: el cliente ya eligió envío, la orden pasa a 'pendiente_pago' y
     queda lista para que TEO le dé los datos bancarios con el monto total."""

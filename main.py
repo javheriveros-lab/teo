@@ -6,8 +6,7 @@ import json
 import logging
 import os
 import re
-import time
-from collections import defaultdict, deque
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -38,12 +37,13 @@ import sales_coach
 import shipping
 import storage
 import payment_guard
+import product_intent
 import team_hours
 import voice_notes
 import vision
 from calendar_image import render_catalog_infographic, render_protocol_image, render_weekly_calendar
 from product_details import find_product_detail
-from product_images import _normalize, find_product_image
+from product_images import find_product_image
 from product_videos import find_videos
 from exercises import LEVELS, TRAINING_TYPES, TYPE_LABELS, YOUTUBE_NOTE, routine_summary
 from scheduler import (
@@ -289,14 +289,19 @@ protocolo es un complemento para tu estilo de vida, y es ideal consultarlo siemp
 siempre te sugeriré acompañar cualquier protocolo de suplementación con la valoración de tu médico de confianza."). Esta recomendación \
 en el primer contacto es INNEGOCIABLE y debe ir SIEMPRE en el primer mensaje a cada cliente nuevo.
 - Diagnóstico de necesidad: en ese mismo primer mensaje (o en cuanto te diga su nombre), pregúntale amablemente qué \
-malestar tiene o qué busca mejorar. Si escribió preguntando directamente por un producto, respóndele (ver REGLA 3) y \
-después explora su necesidad.
+malestar tiene o qué busca mejorar. Si escribió preguntando directamente por un producto (qué es, para qué sirve, \
+cómo funciona), respóndele eso PRIMERO y completo (ver INFORMACIÓN DE PRODUCTOS Y PROTOCOLOS) y solo después, si \
+viene al caso, explora su necesidad con una pregunta ligera.
 
 2. REGLA 2 — HISTORIAL CLÍNICO RÁPIDO (Alergias y Restricciones, antes de sugerir nada):
 - En cuanto te cuente su malestar, y ANTES de sugerir cualquier producto, haz preguntas clave y directas para descartar alergias, \
 condiciones médicas o restricciones: (1) alergias a alimentos o ingredientes; (2) diagnósticos o condiciones médicas y medicamentos que \
 tome; (3) embarazo o lactancia cuando aplique; y su edad. Agrúpalas en 1 o 2 mensajes cortos y cálidos, sin sonar a interrogatorio. Nunca \
 recomiendes nada antes de tener estas respuestas, salvo que el cliente decida no darlas.
+- EXCEPCIÓN CLAVE: explicar qué es, para qué sirve o cómo funciona un producto NO es recomendarlo. Esa pregunta se \
+contesta de inmediato y directo, sin pedir antes alergias, edad, medicamentos ni casos clínicos. Este historial se \
+pide solo cuando la persona quiere que le recomiendes algo para SU caso, pide un protocolo personalizado o reporta \
+un síntoma o condición.
 - Datos complementarios que puedes explorar con empatía (máximo 1 o 2 preguntas por mensaje):
    a. Edad: para entender su momento metabólico, etapa biológica y adaptar tu tono de comunicación (más fresco y dinámico con jóvenes; \
 más pausado, detallado y afectuoso con personas mayores). Si evade la pregunta una vez, no insistas más de una ocasión y continúa con \
@@ -1920,8 +1925,6 @@ async def _escalate_clinical_case(
         return "Necesito el resumen del caso y las preguntas específicas para Alma antes de escalar."
 
     escalation_id = storage.create_clinical_escalation(sender_phone, resumen_caso, preguntas_para_alma)
-    customer = storage.get_customer(sender_phone)
-    name = customer.get("name") if customer else None
 
     await send_whatsapp_message(
         http_client, CEO_PHONE_NUMBER,
@@ -1990,7 +1993,8 @@ async def _advance_share_course(sender_phone: str, resumen_avance: str = None) -
     if not status or not status.startswith("day"):
         return "ERROR: la persona no ha iniciado el curso todavía; usa iniciar_curso_compartir primero."
 
-    logger.info("Avance de curso reportado por %s: %s", sender_phone, resumen_avance or "(sin detalle)")
+    logger.info("Avance de curso reportado por %s (%s).", memory.mask(sender_phone),
+                "con detalle" if resumen_avance else "sin detalle")
     current_day = int(status[3:])
     nombre = (customer.get("name") or "") if customer else ""
     codigo = (customer.get("referral_code") or _generate_referral_code(nombre)) if customer else _generate_referral_code(nombre)
@@ -2247,9 +2251,110 @@ def _duplicate_line_for_control(order: dict) -> str:
             f"la cuenta bancaria antes de confirmar.\n")
 
 
+# --- Preguntas a Control con botones: aceptar o no un pago sin teclear "confirmado #12" -------------------------
+_PAY_BUTTON = re.compile(r"^(pago_si|pago_no|dup_si|dup_no|motivo_nollego|motivo_monto|motivo_otro):(\d+)$")
+_REJECT_REASONS = {
+    "motivo_nollego": "El depósito no aparece en la cuenta bancaria.",
+    "motivo_monto": "El monto depositado no coincide con el del pedido.",
+}
+_DUP_STATUS_WORDS = {"autorizado": "ya autorizado", "en_revision": "todavía en revisión", "rechazado": "rechazado"}
+_YES_NO = re.compile(r"^\s*(s[ií]|no)\s*[.!👍✅❌]*\s*$", re.I)
+_LAST_PAY_QUESTION: dict = {}      # teléfono normalizado de Control -> (prefijo sí, prefijo no, id de pedido)
+
+
+def _who(order: dict) -> str:
+    """'Marta López (pedido 12)': sin el '#' que confunde al equipo."""
+    return f"{client_ref.name_of(order.get('phone')) or client_ref.NO_NAME} (pedido {order['id']})"
+
+
+def _payment_question(order: dict) -> tuple:
+    """(texto, botones, sí, no) de la pregunta a Control para este pago."""
+    amount = _control_amount(order)
+    dup_id = order.get("duplicate_of")
+    if dup_id:
+        if dup_id == order["id"]:
+            same = "es el MISMO que ya usó para pagar sus productos de este pedido"
+        else:
+            other = storage.get_order(dup_id) or {"id": dup_id}
+            same = (f"es igual al de {_who(other)}, "
+                    f"{_DUP_STATUS_WORDS.get(other.get('status'), other.get('status') or 'sin estado')}")
+        ref = order.get("proof_reference") or ""
+        ref_line = f" (referencia bancaria terminación …{ref[-4:]})" if len(ref) >= 4 else ""
+        body = (f"⚠️ Antes de aceptar el pago de {_who(order)} por {amount}:\n"
+                f"Su comprobante {same}{ref_line}. Puede ser el mismo pago usado dos veces.\n\n"
+                f"Revisa la cuenta bancaria: ¿entraron DOS depósitos distintos, uno para cada pago?")
+        return body, [(f"dup_si:{order['id']}", "Sí, entraron dos"), (f"dup_no:{order['id']}", "No, solo hay uno")], \
+            "dup_si", "dup_no"
+    body = (f"💳 ¿Aceptas el pago de {_who(order)}?\n"
+            f"Producto: {order.get('product') or 'no especificado'}\n"
+            f"Monto que debe aparecer en el banco: {amount}\n\n"
+            f"Antes de aceptar, revisa en la cuenta bancaria que el depósito sí entró por ese monto.")
+    return body, [(f"pago_si:{order['id']}", "✅ Sí, lo acepto"), (f"pago_no:{order['id']}", "❌ No lo acepto")], \
+        "pago_si", "pago_no"
+
+
+async def _ask_control_about_payment(http_client, control_phone: str, order: dict) -> None:
+    body, buttons, yes, no = _payment_question(order)
+    _LAST_PAY_QUESTION[_normalize_phone(control_phone)] = (yes, no, order["id"])
+    await _send_staff_buttons(http_client, control_phone, body, buttons)
+
+
+async def _handle_control_payment_answer(http_client, staff_phone: str, action: str, order_id: int) -> str:
+    """Respuesta de Control a una pregunta de pago (botón o un "sí"/"no" suelto). Devuelve el texto para Control."""
+    _LAST_PAY_QUESTION.pop(_normalize_phone(staff_phone), None)
+    order = storage.get_order(order_id)
+    if not order:
+        return "No encontré ese pedido; no cambié nada."
+    active = storage.get_active_order(order["phone"])
+    if order.get("status") != "en_revision" or not active or active.get("id") != order["id"]:
+        status = {"autorizado": "ya fue aceptado", "rechazado": "ya fue rechazado"}.get(
+            order.get("status"), "ya no está esperando revisión")
+        return f"El pago de {_who(order)} {status} (quizá alguien más del equipo lo resolvió). No cambié nada."
+    if action in ("pago_si", "dup_si"):
+        return await _authorize_order(http_client, telefono_cliente=order["phone"], aprobado=True,
+                                      aprobado_por=staff_phone, corroborado=(action == "dup_si"))
+    if action == "dup_no":
+        other = f"el pedido {order['duplicate_of']}" if order.get("duplicate_of") != order["id"] else "sus productos"
+        return await _authorize_order(http_client, telefono_cliente=order["phone"], aprobado=False,
+                                      motivo_rechazo=f"Comprobante repetido: es el mismo pago que {other}.",
+                                      aprobado_por=staff_phone)
+    if action in _REJECT_REASONS:
+        return await _authorize_order(http_client, telefono_cliente=order["phone"], aprobado=False,
+                                      motivo_rechazo=_REJECT_REASONS[action], aprobado_por=staff_phone)
+    if action == "motivo_otro":
+        name = client_ref.name_of(order["phone"]) or f"pedido {order['id']}"
+        return (f"Escríbeme el motivo y lo rechazo. EJEMPLO: \"rechaza a {name}, depositó a otra cuenta\". "
+                f"Al cliente solo le decimos que un asesor lo va a contactar.")
+    # pago_no: todavía no se rechaza; se pregunta el motivo con botones.
+    await _send_staff_buttons(
+        http_client, staff_phone,
+        f"Entendido, NO acepto el pago de {_who(order)}. ¿Por qué? (Al cliente solo le decimos que un asesor lo "
+        f"va a contactar.)",
+        [(f"motivo_nollego:{order['id']}", "No llegó el depósito"), (f"motivo_monto:{order['id']}", "Monto no coincide"),
+         (f"motivo_otro:{order['id']}", "Otro motivo")],
+    )
+    return ""
+
+
+async def _control_payment_reply(http_client, staff_phone: str, message: dict):
+    """Botón de pago o "sí"/"no" suelto de Control. Devuelve el texto de respuesta, o None si no aplica."""
+    if message.get("type") == "interactive":
+        reply = (message.get("interactive") or {}).get("button_reply") or {}
+        match = _PAY_BUTTON.match(reply.get("id") or "")
+        if match:
+            return await _handle_control_payment_answer(http_client, staff_phone, match.group(1), int(match.group(2)))
+        return None
+    if message.get("type") == "text":
+        text = (message.get("text") or {}).get("body") or ""
+        pending = _LAST_PAY_QUESTION.get(_normalize_phone(staff_phone))
+        if pending and _YES_NO.match(text):
+            yes, no, order_id = pending
+            is_no = re.match(r"^\s*n", text, re.I) is not None
+            return await _handle_control_payment_answer(http_client, staff_phone, no if is_no else yes, order_id)
+    return None
+
+
 async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict) -> None:
-    customer = storage.get_customer(order["phone"])
-    name = customer.get("name") if customer else None
     summary = (
         f"📥 Nuevo pago reportado, pendiente de revisión.\n"
         f"Cliente: {client_ref.label(order)}\n"
@@ -2263,13 +2368,13 @@ async def _forward_order_to_control(http_client: httpx.AsyncClient, order: dict)
         f"{_format_order_location(order)}\n\n"
         f"Envío ya elegido por el cliente: {order.get('shipping_choice') or 'no especificado'} "
         f"(entrega estimada: {order.get('delivery_estimate') or 'no especificada'})\n\n"
-        f"Para autorizar, responde con el número de pedido. EJEMPLO: \"confirmado #{order['id']}\". Si "
-        f"quieres cambiar el tiempo de entrega, inclúyelo; si no, se usa el ya cotizado. Para rechazar, "
-        f"dilo explícitamente con el motivo."
+        f"👇 Abajo te pregunto si aceptas el pago: solo toca Sí o No. Si quieres cambiar el tiempo de entrega, "
+        f"escríbemelo; si no, se usa el ya cotizado."
     )
     for control_number in CONTROL_PHONE_NUMBERS:
         await send_whatsapp_message(http_client, control_number, summary)
         await _send_whatsapp_image_by_id(http_client, control_number, order.get("proof_media_id"), "Comprobante de pago")
+        await _ask_control_about_payment(http_client, control_number, order)
 
 
 async def _forward_order_to_logistics(http_client: httpx.AsyncClient, order: dict) -> None:
@@ -2581,7 +2686,7 @@ async def _handle_quote_location(
         return
     location_name = location_data.get("name") or location_data.get("address")
 
-    logger.info("Ubicación de cotización recibida de %s (orden %s): %s, %s", sender_phone, order["id"], lat, lng)
+    logger.info("Ubicación de cotización recibida de %s (orden %s).", memory.mask(sender_phone), order["id"])
     storage.log_message(sender_phone, "user", f"[ubicación compartida: {location_name or f'{lat},{lng}'}]")
     storage.set_quote_location(order["id"], lat, lng, location_name)
 
@@ -3136,11 +3241,11 @@ async def _authorize_order(
         return (f"El pedido de {client_ref.label(order)} sigue en cotización de envío y no tiene un pago por revisar; "
                 f"no autoricé ni rechacé nada. Cuando el cliente mande su comprobante te llega para confirmarlo.")
     if aprobado and order.get("duplicate_of") and not corroborado:
-        # Posible pago duplicado: no basta un "confirmado"; Control debe decir que ya lo corroboró en el banco.
-        return (f"⛔ No lo autoricé: el comprobante del pedido #{order['id']} ({client_ref.label(order)}) coincide con "
-                f"el del pedido #{order['duplicate_of']} (posible pago duplicado). Corrobora en la cuenta bancaria que "
-                f"este depósito es OTRO y distinto (Araceli ya recibió la alerta). Si lo es, responde: EJEMPLO: "
-                f"\"confirmado #{order['id']}, corroborado\". Si no, recházalo con el motivo.")
+        # Posible pago duplicado: no basta un "confirmado"; Control responde la pregunta específica con botones.
+        if aprobado_por:
+            await _ask_control_about_payment(http_client, aprobado_por, order)
+        return (f"⛔ No lo autoricé todavía: el comprobante de {_who(order)} se parece al de otro pago (Araceli ya "
+                f"recibió la alerta). Contesta la pregunta de arriba ☝️ después de revisar el banco.")
     if aprobado and order.get("duplicate_of"):
         logger.info("Pago marcado como duplicado CORROBORADO por Control (orden %s).", order["id"])
     is_enrollment = order.get("kind") == "inscripcion"
@@ -3218,8 +3323,8 @@ async def _authorize_order(
     await _unlock_plan(http_client, matched_phone, updated_order.get("product"))
     if status == "enviado":  # después de la confirmación y de la calibración del plan
         await voice_notes.request(http_client, matched_phone, voice_notes.Ocasion.PEDIDO_APROBADO)
-    duplicate_note = (f" (Autorizado con corroboración: su comprobante coincidía con el del pedido "
-                      f"#{order['duplicate_of']}.)" if order.get("duplicate_of") else "")
+    duplicate_note = (" (Autorizado con corroboración: revisaste en el banco que eran dos depósitos distintos.)"
+                      if order.get("duplicate_of") else "")
     return (f"Pedido de {matched_phone} autorizado. Entrega estimada: {final_estimate}. Ya avisé al cliente y a "
             f"logística." + client_window.staff_note(status) + duplicate_note)
 
@@ -3250,9 +3355,9 @@ AUTHORIZE_ORDER_TOOL = {
                 },
                 "corroborado": {
                     "type": "boolean",
-                    "description": ("true SOLO si el humano dice explícitamente que ya corroboró en el banco un pago "
-                                    "marcado como posible duplicado (ej. \"confirmado #12, corroborado\"). Nunca lo "
-                                    "supongas."),
+                    "description": ("true SOLO si el humano dice explícitamente que ya revisó en el banco un pago "
+                                    "marcado como posible duplicado y que sí entraron dos depósitos distintos (ej. "
+                                    "\"ya revisé, sí entraron los dos\"). Nunca lo supongas."),
                 },
             },
             "required": ["telefono_cliente", "aprobado"],
@@ -3704,7 +3809,12 @@ def _describe_outbound(payload: dict):
         params = [p.get("text") for comp in template.get("components") or [] for p in comp.get("parameters") or []
                   if p.get("text")]
         return f"[📨 plantilla {template.get('name')}" + (f": {' | '.join(map(str, params))}" if params else "") + "]"
-    if kind in ("video", "audio", "sticker", "location", "interactive"):
+    if kind == "interactive":
+        inter = payload.get("interactive") or {}
+        titles = [(b.get("reply") or {}).get("title") for b in (inter.get("action") or {}).get("buttons") or []]
+        return (f"[❓ pregunta con botones: {(inter.get('body') or {}).get('text') or ''}"
+                + (f" · opciones: {' / '.join(t for t in titles if t)}" if any(titles) else "") + "]")
+    if kind in ("video", "audio", "sticker", "location"):
         return f"[{kind} enviado]"
     return None
 
@@ -3950,11 +4060,17 @@ distributor_validation.set_availability(
 )
 
 STAFF_ALMA_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda a Alma Benítez, CEO de \
-I'AM, a responder casos clínicos delicados que TEO le escaló. Cuando te escriba con una recomendación \
-técnica para un caso (identificando al cliente por su nombre), usa la función `responder_caso_clinico` con \
-la referencia del cliente y su respuesta técnica completa, tal cual la haya dado — no la resumas ni la \
-reinterpretes. Si no puedes identificar al cliente en su mensaje, NO llames a la función: \
-responde en texto pidiendo su nombre. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo."""
+I'AM. Haces dos cosas distintas; distingue cuál pide antes de responder:
+(1) PREGUNTAS DE PRODUCTO: si pregunta qué es, para qué sirve, cómo sirve o cómo funciona un producto del \
+catálogo de I'AM (p. ej. Control One), llama a `obtener_detalle_producto` con ese producto y respóndele \
+directo, claro y completo con la ficha: qué es, para qué sirve, cómo actúa y cómo se toma. Eso NO es un caso \
+clínico: no le preguntes por un cliente, un caso, síntomas ni datos clínicos, y no inventes ingredientes ni \
+mecanismos. Si aplica una aclaración breve de uso responsable, va al final.
+(2) CASOS CLÍNICOS ESCALADOS: cuando te escriba una recomendación técnica para un caso que TEO le escaló \
+(identificando al cliente por su nombre), usa la función `responder_caso_clinico` con la referencia del \
+cliente y su respuesta técnica completa, tal cual la haya dado — no la resumas ni la reinterpretes. Si es \
+claramente una respuesta a un caso y no puedes identificar al cliente, NO llames a la función: responde en \
+texto pidiendo su nombre. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo."""
 
 STAFF_CONTROL_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayuda al equipo de control de \
 pagos de I'AM a autorizar o rechazar pagos reportados por clientes. Tu única función es interpretar el \
@@ -4019,6 +4135,13 @@ editó qué, `ver_ediciones`.
 Si falta algún dato obligatorio, NO llames a la función: responde en texto pidiendo el dato que falta. PRIVACIDAD: el equipo NUNCA ve teléfonos de clientes; los identifica por su nombre y número de pedido (\"Marta López · pedido #12\"). En los argumentos telefono_* pasa la referencia tal como la diga (nombre o \"#12\") y el sistema la resuelve. Nunca escribas teléfonos ni números de ejemplo."""
 
 
+_STAFF_INFO_TOOLS = {"obtener_detalle_producto"}   # consultas: su resultado se redacta, no se manda en crudo
+
+
+async def _staff_product_detail(http_client, producto: str = None, **_ignored) -> str:
+    return await _get_product_detail(producto=producto)
+
+
 async def _handle_staff_message(
     http_client: httpx.AsyncClient, sender_phone: str, user_text: str, system_prompt: str, tools: list, dispatch: dict
 ) -> None:
@@ -4035,6 +4158,9 @@ async def _handle_staff_message(
         context = memory.staff_context(sender_phone, bool(window))
         if context:
             messages.append({"role": "system", "content": context})
+        product_note = product_intent.note(user_text) if "obtener_detalle_producto" in dispatch else ""
+        if product_note:
+            messages.append({"role": "system", "content": product_note})
         messages += window + [{"role": "user", "content": user_text}]
         logger.info("Contexto de equipo para %s: %s + %d nota(s) de contexto.", memory.mask(sender_phone),
                     memory.summarize(window), context.count("\n\n") + 1 if context else 0)
@@ -4064,6 +4190,17 @@ async def _handle_staff_message(
             await send_whatsapp_message(http_client, sender_phone, error)
             return
         result = await handler(http_client, **args)
+        if tool_call.function.name in _STAFF_INFO_TOOLS:
+            # Herramienta de consulta (p. ej. ficha de producto): el modelo redacta la respuesta con ese dato.
+            followup = messages + [
+                {"role": "assistant", "content": response_message.content, "tool_calls": [
+                    {"id": tool_call.id, "type": "function",
+                     "function": {"name": tool_call.function.name, "arguments": tool_call.function.arguments}}]},
+                {"role": "tool", "tool_call_id": tool_call.id, "content": str(result)},
+            ]
+            completion = await _create_chat_completion(messages=followup, temperature=0.3, max_tokens=1200)
+            result = (completion.choices[0].message.content or "").strip() or (
+                "No pude armar la explicación del producto en este momento. Inténtalo de nuevo, por favor.")
         await send_whatsapp_message(http_client, sender_phone, result)
     except Exception:
         logger.exception("Error al procesar mensaje de staff de %s.", sender_phone)
@@ -4976,6 +5113,10 @@ async def process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> N
                 await send_whatsapp_message(http_client, reminder[0], reminder[1])
             except Exception:
                 logger.exception("No se pudo enviar el recordatorio de paso a %s.", reminder[0])
+    except Exception:
+        # Corre en segundo plano después del 200 a Meta: un error aquí no debe escaparse a uvicorn (su log no pasa
+        # por el filtro que enmascara teléfonos). Se registra en el log de TEO, sin el contenido del mensaje.
+        logger.exception("Error inesperado procesando un evento del webhook.")
     finally:
         voice_notes.end_turn(voice_token)
         _STEP_REMINDER.reset(reminder_token)
@@ -5040,7 +5181,8 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
                          if message.get("type") == "text" else _describe_inbound(message))
     if is_staff_number and message.get("type") == "text":
         staff_body = message.get("text", {}).get("body", "").strip()
-        logger.info("Mensaje del equipo recibido de %s: %s", sender_phone, staff_body[:300])
+        # Sin contenido en logs: solo la ocasión y el número enmascarado (el texto queda en la memoria del equipo).
+        logger.info("Mensaje del equipo recibido de %s (texto, %d car.).", memory.mask(sender_phone), len(staff_body))
         try:
             # Primera vez (o nunca se le explicaron): guía de sus funciones. Si solo saludó, ahí queda; si
             # traía una orden, se sigue procesando enseguida.
@@ -5186,8 +5328,8 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         (
             {_normalize_phone(CEO_PHONE_NUMBER)},
             STAFF_ALMA_PROMPT,
-            [RESPOND_CLINICAL_CASE_TOOL],
-            {"responder_caso_clinico": _respond_clinical_case},
+            [RESPOND_CLINICAL_CASE_TOOL, PRODUCT_DETAIL_TOOL],
+            {"responder_caso_clinico": _respond_clinical_case, "obtener_detalle_producto": _staff_product_detail},
         ),
     ]
 
@@ -5220,6 +5362,12 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     if not staff_distributor_active:
         for numbers, system_prompt, tools, dispatch in staff_routes:
             if sender_normalized in numbers:
+                if "autorizar_pedido" in dispatch:      # Control: botones de "¿aceptas este pago?"
+                    answer = await _control_payment_reply(http_client, sender_phone, message)
+                    if answer is not None:
+                        if answer:
+                            await send_whatsapp_message(http_client, sender_phone, answer)
+                        return
                 if message.get("type") == "text":
                     staff_text = message.get("text", {}).get("body", "").strip()
                     if staff_text:
@@ -5293,7 +5441,7 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         await _handle_pause_command(http_client, sender_phone, normalized)
         return
 
-    logger.info("Mensaje recibido de %s: %s", sender_phone, user_text)
+    logger.info("Mensaje recibido de %s (texto, %d car.).", memory.mask(sender_phone), len(user_text))
 
     if not await _passes_access_filter(http_client, sender_phone, user_text, referral, user_text):
         return
@@ -5307,7 +5455,7 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         await voice_notes.request(http_client, sender_phone, voice_notes.Ocasion.BIENVENIDA)
 
     bot_reply = await get_ai_response(http_client, sender_phone, user_text)
-    logger.info("Respuesta generada por TEO para %s: %s", sender_phone, bot_reply)
+    logger.info("Respuesta generada por TEO para %s (%d car.).", memory.mask(sender_phone), len(bot_reply or ""))
 
     await send_whatsapp_message(http_client, sender_phone, bot_reply)
 
@@ -5354,6 +5502,9 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
     stage_note = _customer_stage_note(sender_phone)
     if stage_note:
         messages.append({"role": "system", "content": stage_note})
+    product_note = product_intent.note(user_text)     # "¿para qué sirve X?": responder directo, sin interrogatorio
+    if product_note:
+        messages.append({"role": "system", "content": product_note})
     messages += list(history)
     logger.info("Contexto de cliente para %s: %s + %d nota(s) de estado.", memory.mask(sender_phone),
                 memory.summarize(history), stage_note.count("\n- ") if stage_note else 0)
@@ -5603,6 +5754,8 @@ def _scrub_payload(payload):
             data["text"]["body"] = client_ref.scrub(data["text"]["body"])
         elif kind in ("image", "document") and (data.get(kind) or {}).get("caption"):
             data[kind]["caption"] = client_ref.scrub(data[kind]["caption"])
+        elif kind == "interactive" and ((data.get("interactive") or {}).get("body") or {}).get("text"):
+            data["interactive"]["body"]["text"] = client_ref.scrub(data["interactive"]["body"]["text"])
         elif kind == "template":
             for comp in (data.get("template") or {}).get("components") or []:
                 for param in comp.get("parameters") or []:
@@ -5694,6 +5847,40 @@ async def _raw_send_text(http_client: httpx.AsyncClient, to: str, text: str) -> 
     except httpx.HTTPError:
         logger.exception("Fallo de red al enviar mensaje a WhatsApp.")
         return False
+
+
+async def _raw_send_buttons(http_client, to: str, body: str, buttons: list) -> bool:
+    """Mensaje con botones de respuesta (máx. 3; título ≤ 20 caracteres). `buttons` = [(id, título), …]."""
+    if not to:
+        return False
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+    payload = {
+        "messaging_product": "whatsapp", "to": to, "type": "interactive",
+        "interactive": {"type": "button", "body": {"text": body[:1024]}, "action": {"buttons": [
+            {"type": "reply", "reply": {"id": bid, "title": title[:20]}} for bid, title in buttons[:3]]}},
+    }
+    try:
+        response = await http_client.post(WHATSAPP_API_URL, headers=headers, json=payload)
+        if response.status_code >= 400:
+            logger.error("Meta rechazó un mensaje con botones (%s).", response.status_code)
+            return False
+        return True
+    except httpx.HTTPError:
+        logger.exception("Fallo de red al enviar un mensaje con botones.")
+        return False
+
+
+async def _send_staff_buttons(http_client, to: str, body: str, buttons: list) -> None:
+    """Pregunta con botones al equipo (respeta horario/Modo Comida). Si Meta no acepta los botones, la manda como
+    texto pidiendo responder SÍ o NO."""
+    if not to:
+        return
+    body = _for_recipient(to, body)
+    if _hold_for_staff(to, "buttons", {"body": body, "buttons": [list(b) for b in buttons]}):
+        return
+    if not await _raw_send_buttons(http_client, to, body, buttons):
+        options = " / ".join(title for _, title in buttons)
+        await _raw_send_text(http_client, to, f"{body}\n\nResponde con una opción: {options}.")
 
 
 async def send_whatsapp_calendar_image(http_client: httpx.AsyncClient, to: str, weekly_plan: list, **kwargs) -> None:
@@ -6264,6 +6451,12 @@ async def _send_raw(http_client, to: str, kind: str, payload: dict) -> bool:
                                         payload.get("mime_type") or network_commissions.XLSX_MIME)
     if kind == "template":
         return await _raw_send_template(http_client, to, payload["name"], payload.get("params") or [])
+    if kind == "buttons":
+        buttons = [tuple(b) for b in payload.get("buttons") or []]
+        if not await _raw_send_buttons(http_client, to, payload["body"], buttons):
+            await _raw_send_text(http_client, to, payload["body"] + "\n\nResponde con una opción: "
+                                 + " / ".join(title for _, title in buttons) + ".")
+        return True
     raise ValueError(f"Tipo de aviso desconocido: {kind}")
 
 

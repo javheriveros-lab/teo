@@ -59,6 +59,10 @@ class FakeHttp:
     def images_to(self, phone):
         return [p for p in self.sent if p and p.get("type") == "image" and p["to"][-10:] == phone[-10:]]
 
+    def buttons_to(self, phone):
+        return [p["interactive"] for p in self.sent
+                if p and p.get("type") == "interactive" and p["to"][-10:] == phone[-10:]]
+
 
 def run(coro):
     return asyncio.run(coro)
@@ -255,8 +259,10 @@ class PagosDuplicados(Base):
         before = len(self.http.texts_to(CLIENTE))
         blocked = run(main._authorize_order(self.http, telefono_cliente=CLIENTE, aprobado=True, aprobado_por=control))
         self.assertIn("No lo autoricé", blocked)
-        self.assertIn(f"#{first['id']}", blocked)
-        self.assertIn("corroborado", blocked)
+        self.assertNotIn("#", blocked)
+        question = self.http.buttons_to(control)[-1]
+        self.assertIn(f"pedido {first['id']}", question["body"]["text"])
+        self.assertEqual(question["action"]["buttons"][0]["reply"]["id"], f"dup_si:{second['id']}")
         self.assertEqual(storage.get_order(second["id"])["status"], "en_revision")
         self.assertEqual(len(self.http.texts_to(CLIENTE)), before)  # al cliente no le llega nada
         ok = run(main._authorize_order(self.http, telefono_cliente=CLIENTE, aprobado=True, aprobado_por=control,
@@ -290,6 +296,135 @@ class PagosDuplicados(Base):
         self.assertEqual(payment_guard.extract_reference(VISION_OK), "009877665544")
         self.assertFalse(payment_guard.looks_like_payment(VISION_BOTTLE))
         self.assertTrue(payment_guard.looks_like_payment(VISION_OK))
+
+
+class BotonesDeControl(Base):
+    """Control acepta o no un pago con botones (sin teclear "confirmado #12")."""
+
+    def setUp(self):
+        super().setUp()
+        main._LAST_PAY_QUESTION.clear()
+        self.control = sorted(main.CONTROL_PHONE_NUMBERS)[0]
+        storage.upsert_customer(CLIENTE, name="Marta López")
+        storage.upsert_customer(OTRO, name="Ana Pérez")
+
+    def press(self, button_id, phone=None):
+        body = {"entry": [{"changes": [{"value": {"messages": [
+            {"from": phone or self.control, "id": f"wamid.{uuid.uuid4().hex}", "type": "interactive",
+             "interactive": {"type": "button_reply", "button_reply": {"id": button_id, "title": "x"}}}]}}]}]}
+        run(main._process_webhook_event(body, self.http))
+
+    def write(self, text, phone=None):
+        body = {"entry": [{"changes": [{"value": {"messages": [
+            {"from": phone or self.control, "id": f"wamid.{uuid.uuid4().hex}", "type": "text",
+             "text": {"body": text}}]}}]}]}
+        run(main._process_webhook_event(body, self.http))
+
+    def test_pregunta_especifica_con_botones(self):
+        order = self.order_waiting_payment()
+        self.send_image()
+        for phone in main.CONTROL_PHONE_NUMBERS:
+            question = self.http.buttons_to(phone)[-1]
+            text = question["body"]["text"]
+            self.assertIn(f"¿Aceptas el pago de Marta López (pedido {order['id']})?", text)
+            self.assertIn("Combo Detox", text)
+            self.assertIn("revisa en la cuenta bancaria", text)
+            self.assertNotIn("#", text)
+            self.assertNotIn(CLIENTE[-10:], text)
+            ids = [b["reply"]["id"] for b in question["action"]["buttons"]]
+            self.assertEqual(ids, [f"pago_si:{order['id']}", f"pago_no:{order['id']}"])
+        self.assertTrue(all("confirmado #" not in t for t in self.control_summaries()))
+
+    def test_boton_si_autoriza(self):
+        order = self.order_waiting_payment()
+        self.send_image()
+        self.press(f"pago_si:{order['id']}")
+        self.assertEqual(storage.get_order(order["id"])["status"], "autorizado")
+        self.assertTrue(any("ya confirmó tu pago" in t for t in self.http.texts_to(CLIENTE)))
+        self.assertIn("autorizado", self.http.texts_to(self.control)[-1])
+
+    def test_boton_no_pregunta_motivo_y_rechaza(self):
+        order = self.order_waiting_payment()
+        self.send_image()
+        self.press(f"pago_no:{order['id']}")
+        self.assertEqual(storage.get_order(order["id"])["status"], "en_revision")  # aún no se rechaza
+        reasons = self.http.buttons_to(self.control)[-1]
+        self.assertIn("¿Por qué?", reasons["body"]["text"])
+        self.press(f"motivo_nollego:{order['id']}")
+        rejected = storage.get_order(order["id"])
+        self.assertEqual(rejected["status"], "rechazado")
+        self.assertIn("no aparece", rejected["rejection_reason"])
+
+    def test_otro_motivo_pide_escribirlo(self):
+        order = self.order_waiting_payment()
+        self.send_image()
+        self.press(f"motivo_otro:{order['id']}")
+        self.assertIn("Escríbeme el motivo", self.http.texts_to(self.control)[-1])
+        self.assertEqual(storage.get_order(order["id"])["status"], "en_revision")
+
+    def test_duplicado_pregunta_si_entraron_dos_depositos(self):
+        first = self.order_waiting_payment(OTRO)
+        self.send_image(OTRO, "MEDIA-OTRO")
+        second = self.order_waiting_payment(CLIENTE)
+        self.send_image(CLIENTE, "MEDIA-CLIENTE")
+        question = self.http.buttons_to(self.control)[-1]
+        text = question["body"]["text"]
+        self.assertIn(f"Marta López (pedido {second['id']})", text)
+        self.assertIn(f"Ana Pérez (pedido {first['id']})", text)
+        self.assertIn("DOS depósitos", text)
+        self.assertIn("…5544", text)
+        self.assertNotIn("009877665544", text)
+        self.press(f"dup_no:{second['id']}")
+        rejected = storage.get_order(second["id"])
+        self.assertEqual(rejected["status"], "rechazado")
+        self.assertIn("repetido", rejected["rejection_reason"])
+
+    def test_duplicado_si_entraron_dos_autoriza(self):
+        self.order_waiting_payment(OTRO)
+        self.send_image(OTRO, "MEDIA-OTRO")
+        second = self.order_waiting_payment(CLIENTE)
+        self.send_image(CLIENTE, "MEDIA-CLIENTE")
+        self.press(f"dup_si:{second['id']}")
+        self.assertEqual(storage.get_order(second["id"])["status"], "autorizado")
+        self.assertIn("corroboración", self.http.texts_to(self.control)[-1])
+
+    def test_boton_viejo_no_cambia_nada(self):
+        order = self.order_waiting_payment()
+        self.send_image()
+        self.press(f"pago_si:{order['id']}")
+        self.press(f"pago_no:{order['id']}")          # otro integrante de Control, tarde
+        self.assertEqual(storage.get_order(order["id"])["status"], "autorizado")
+        self.assertIn("No cambié nada", self.http.texts_to(self.control)[-1])
+
+    def test_si_escrito_responde_la_ultima_pregunta(self):
+        order = self.order_waiting_payment()
+        self.send_image()
+        self.write("Sí")
+        self.assertEqual(storage.get_order(order["id"])["status"], "autorizado")
+
+    def test_si_sin_pregunta_pendiente_va_al_asistente(self):
+        with mock.patch.object(main, "_handle_staff_message", mock.AsyncMock()) as staff:
+            self.write("sí")
+        staff.assert_awaited_once()
+
+    def test_si_meta_rechaza_botones_manda_texto(self):
+        order = self.order_waiting_payment()
+        with mock.patch.object(main, "_raw_send_buttons", mock.AsyncMock(return_value=False)):
+            self.send_image()
+        fallback = self.http.texts_to(self.control)[-1]
+        self.assertIn(f"pedido {order['id']}", fallback)
+        self.assertIn("Responde con una opción: ✅ Sí, lo acepto / ❌ No lo acepto", fallback)
+
+    def test_pregunta_retenida_fuera_de_horario_sale_con_botones(self):
+        order = self.order_waiting_payment()
+        team_hours.configure(clock=lambda: datetime(2026, 12, 9, 23, 0, tzinfo=team_hours.TIMEZONE))
+        self.send_image()
+        self.assertEqual(self.http.buttons_to(self.control), [])
+        sent = run(main._send_raw(self.http, self.control, "buttons",
+                                  {"body": "¿Aceptas?", "buttons": [[f"pago_si:{order['id']}", "Sí"]]}))
+        self.assertTrue(sent)
+        self.assertEqual(self.http.buttons_to(self.control)[-1]["action"]["buttons"][0]["reply"]["id"],
+                         f"pago_si:{order['id']}")
 
 
 class AvisoDePrivacidad(Base):

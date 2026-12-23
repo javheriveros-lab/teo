@@ -44,7 +44,13 @@ que **no pida la INE de entrada** y volver a mandarla a aprobación (categoría 
 - Nunca se manda dos veces a Control ni se autoriza solo. Al cliente se le dice que no hace falta volver a pagar.
 - **Alerta a Araceli** (`ARACELI_PHONE`): #pedido, nombre, estado, monto esperado, motivo y últimos 4 dígitos de la
   referencia, sin teléfonos. Respeta su horario y Modo Comida; una alerta por pedido y motivo cada 30 min.
-- **Corroboración obligatoria:** un pedido marcado como posible duplicado **no se autoriza** con un simple
-  "confirmado". Control debe corroborar en el banco y escribir, por ejemplo: `confirmado #12, corroborado`.
-  Rechazarlo no requiere corroboración.
+- **Pregunta con botones a Control:** con cada comprobante, TEO pregunta "¿Aceptas el pago de Marta López
+  (pedido 12)?" con producto y monto a buscar en el banco, y botones **Sí, lo acepto** / **No lo acepto**. Con
+  "No" pregunta el motivo (No llegó el depósito / Monto no coincide / Otro motivo); nada se rechaza sin motivo.
+  Un "sí" o "no" escrito responde la última pregunta. Si otra persona de Control ya resolvió el pago, el botón
+  viejo no cambia nada. Si Meta no acepta botones, la pregunta sale como texto con las opciones.
+- **Corroboración obligatoria:** en un posible duplicado la pregunta cambia: "Su comprobante es igual al de Ana
+  Pérez (pedido 9, ya autorizado)… ¿entraron DOS depósitos distintos?" con botones **Sí, entraron dos** (autoriza)
+  / **No, solo hay uno** (rechaza como comprobante repetido). Un "confirmado" escrito no basta: TEO vuelve a hacer
+  la pregunta.
 - **Pendiente (idea acordada):** sumar respaldo/escalamiento a Benjamín si Araceli no responde la alerta.

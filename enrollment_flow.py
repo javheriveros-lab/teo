@@ -213,7 +213,7 @@ def welcome_text(name: str = None, discount_pct: float = None, empresario_id: st
         f"que hagas conmigo, sin que me vuelvas a dar tu ID.\n"
         f"• Tu *{o['gift']} de regalo*"
         + (f" (valor de {_money(o['gift_value'])})" if o["gift_value"] else "")
-        + ".\n\nPara enviarte tu Combo Detox, compárteme la ubicación exacta de entrega con el clip 📎 → "
+        + ".\n\nPara enviarte tu Combo Biological Code, compárteme la ubicación exacta de entrega con el clip 📎 → "
         "Ubicación; te cotizo el envío y te paso las opciones.\n\n"
         "Y hoy mismo arrancamos tu entrenamiento desde cero 👇"
     )
@@ -259,7 +259,7 @@ def _review_package(enrollment: dict) -> str:
         f"Revisa que la INE sea legible, que la selfie muestre a la misma persona sosteniéndola y que los datos "
         f"coincidan (si ves un intento de estafa, recházala). Responde:\n"
         f"• Aprobar, con el ID de empresario que le asignó I'AM y su % (normalmente {_offer()['discount_pct']}%), para "
-        f"activarlo con Combo Detox + entrenamiento. EJEMPLO: \"aprobar {_who}, ID IAM-123, {_offer()['discount_pct']}%\"\n"
+        f"activarlo con Combo Biological Code + entrenamiento. EJEMPLO: \"aprobar {_who}, ID IAM-123, {_offer()['discount_pct']}%\"\n"
         f"• Pedir nuevas fotos si no se ven bien. EJEMPLO: \"pedir fotos {_who}: la INE sale borrosa\"\n"
         f"• Rechazar si no procede. EJEMPLO: \"rechazar {_who}: los datos no coinciden\""
     )
@@ -671,7 +671,7 @@ async def review(http, telefono_aspirante: str = None, accion: str = None, motiv
     await _say(http, phone, welcome_text(first, pct, new_id))
     gift_note = ""
     if storage.get_active_order(phone):
-        gift_note = " Tiene otro pedido en curso: su Combo Detox se le enviará cuando lo termine."
+        gift_note = " Tiene otro pedido en curso: su Combo Biological Code se le enviará cuando lo termine."
     else:
         storage.create_gift_order(phone, f"{pricing.ENROLLMENT_GIFT} (regalo de inscripción)", enrollment["id"])
     course = _cfg["begin_course"](phone) if _cfg["begin_course"] else None
@@ -688,7 +688,7 @@ async def review(http, telefono_aspirante: str = None, accion: str = None, motiv
     return (f"✅ {name} quedó activ@ como socio con ID {new_id} y {pct:g}% de descuento de por vida (ya guardado: se "
             f"le aplica solo en cada compra); bienvenida y día 1 del entrenamiento enviados"
             + (" y su patrocinador ya fue notificado" if enrollment.get("sponsor_phone") else "")
-            + f". Le pedí su ubicación para cotizar el envío de su Combo Detox.{gift_note}{commission_note}")
+            + f". Le pedí su ubicación para cotizar el envío de su Combo Biological Code.{gift_note}{commission_note}")
 
 
 # ---------------------------------------------------------------------------

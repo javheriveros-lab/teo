@@ -5,7 +5,7 @@ estándar; la composición de combos se reutiliza de shipping.COMBO_PRODUCTS. Si
 de precios o el catálogo, hay que actualizar ambos lados.
 """
 from product_images import _normalize
-from shipping import COMBO_PRODUCTS
+from shipping import COMBO_PRODUCTS, resolve_combo
 
 PUBLIC_PRICES = {
     "breathe strong": 235,
@@ -50,7 +50,6 @@ PUBLIC_PRICES = {
     "redu gel": 289,
 }
 _PRICES = {_normalize(k): v for k, v in PUBLIC_PRICES.items()}
-_COMBOS = {_normalize(k): v for k, v in COMBO_PRODUCTS.items()}
 
 
 # Productos que ya no vienen en la Lista de Precios Público 2026: sin precio (TEO ofrece confirmarlo con un asesor),
@@ -79,19 +78,19 @@ def quote_public_price(product_or_combo: str):
     norm = _normalize(product_or_combo or "")
     if not norm:
         return None
-    for combo, products in sorted(_COMBOS.items(), key=lambda item: -len(item[0])):
-        if combo in norm:
-            breakdown = [(p.title(), _single_price(p)) for p in products]
-            if any(price is None for _, price in breakdown):
-                return None
-            return sum(price for _, price in breakdown), breakdown
+    combo = resolve_combo(product_or_combo)
+    if combo:
+        breakdown = [(p.title(), _single_price(p)) for p in COMBO_PRODUCTS[combo]]
+        if any(price is None for _, price in breakdown):
+            return None
+        return sum(price for _, price in breakdown), breakdown
     price = _single_price(norm)
     return (price, [(product_or_combo.strip(), price)]) if price is not None else None
 
 
 # --- Membresía de socio (inscripción) ---------------------------------------
 ENROLLMENT_FEE = 1720              # MXN, cuota única de inscripción
-ENROLLMENT_GIFT = "Combo Detox"    # regalo de bienvenida incluido en la cuota
+ENROLLMENT_GIFT = "Combo Biological Code"    # regalo de bienvenida incluido en la cuota
 MEMBER_DISCOUNT_PCT = 30           # descuento de por vida en todo el catálogo
 
 
@@ -170,11 +169,8 @@ def quote_distributor_price(product_or_combo: str, pct: float):
     norm = _normalize(product_or_combo or "")
     if not norm:
         return None
-    products = None
-    for combo, items in sorted(_COMBOS.items(), key=lambda item: -len(item[0])):
-        if combo in norm:
-            products = items
-            break
+    combo = resolve_combo(product_or_combo)
+    products = COMBO_PRODUCTS[combo] if combo else None
     rows = [(p.title(), _lookup(_DISTRIBUTOR, p)) for p in products] if products else \
         [(product_or_combo.strip(), _lookup(_DISTRIBUTOR, norm))]
     if any(row is None for _, row in rows):

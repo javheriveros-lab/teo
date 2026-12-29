@@ -4,6 +4,8 @@ Información general para clientes. Precios públicos 2026 en pesos mexicanos, s
 
 Un combo reúne productos que también se venden por separado. Se agrupan porque aportan ingredientes o formatos distintos. Que se ofrezcan juntos no significa que sumen efectos sobre la salud.
 
+Los nombres comerciales son solo nombres. No describen un efecto en el cuerpo, el ánimo ni la apariencia.
+
 ## Antes de elegir un combo
 
 - Lee la ficha de cada producto: el combo conserva todas sus advertencias.
@@ -29,6 +31,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-01 · Sheyck Clorofila, Je Suis La Vie, Breathe Strong y Memory Kids
 
+**Nombre comercial:** Combo Menta y Miel
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Sheyck Clorofila | Envase de 490 ml | Diluir 2 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $391 MXN |
@@ -46,6 +50,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-02 · Sheyck Clorofila, Colon Light, Hecen Mangosteen y Memory Kids
+
+**Nombre comercial:** Combo Mar y Menta
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -65,6 +71,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-03 · Je Suis La Vie, Hecen Mangosteen y Memory Kids
 
+**Nombre comercial:** Combo Uva-Mix
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Je Suis La Vie | Botella de 1 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $1,364 MXN |
@@ -82,6 +90,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-04 · Cardio Slim, Bisxantone y Omega Plus
 
+**Nombre comercial:** Combo Chia-Maica
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Cardio Slim | Envase de 490 ml | Diluir 2 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $560 MXN |
@@ -96,6 +106,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-05 · Omega Plus, Bisxantone, Star Bone, Super Leche Sin Lactosa y Memory Kids
+
+**Nombre comercial:** Combo Calci-Vita
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -116,7 +128,7 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-06 · Sheyck Clorofila, Colon Light, Fiber Tabs y Bisxantone
 
-**Nombre comercial:** Combo Detox
+**Nombre comercial:** Combo Biological Code
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -129,11 +141,14 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 - **Por qué se complementan:** Sheyck Clorofila aporta clorofila y alga chlorella, con menta y yerbabuena; Colon Light aporta mezcla herbal con hoja sen y cromo; Fiber Tabs aporta fibras de nopal, soya y trigo, con hoja sen; Bisxantone aporta extractos de frutas y plantas con vitamina C y fibra.
 - **Ingredientes repetidos:** clorofila, hoja sen.
 - **Advertencias:** Colon Light y Fiber Tabs contienen plantas de efecto laxante: consulta a un profesional de la salud antes de tomarlos juntos. Alérgenos declarados: soya, trigo (gluten), ajonjolí. Mantener fuera del alcance de los niños. No dar a menores de edad, ni usar durante el embarazo o la lactancia, sin consultar antes a un profesional de la salud. Si tienes una condición médica o tomas medicamentos, consulta antes a tu médico. No sustituye una alimentación variada ni la atención médica.
+- **Por confirmar:** `PENDIENTE_VERIFICAR`: revisión sanitaria del consumo conjunto de Colon Light y Fiber Tabs, porque ambos contienen hoja sen.
 - **Datos pendientes por producto:** consulta la ficha de Colon Light, Fiber Tabs y Bisxantone.
 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-07 · Breathe Strong, Sheyck Clorofila, Bisxantone y Memory Kids
+
+**Nombre comercial:** Combo Miel y Uva
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -153,6 +168,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-08 · Omega Plus y Bisxantone
 
+**Nombre comercial:** Combo Uva y Chía
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Omega Plus | 90 cápsulas | 2 cápsulas al día, antes del desayuno. | $571 MXN |
@@ -166,6 +183,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-09 · Sheyck Clorofila, Bisxantone, Omega Plus y Cardio Slim
+
+**Nombre comercial:** Combo Mentamaica
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -184,6 +203,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-10 · Bisxantone y Memory Kids
 
+**Nombre comercial:** Combo Vitafruta
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Bisxantone | Botella de 1/2 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $545 MXN |
@@ -199,6 +220,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-11 · Sheyck Clorofila, Sweet Free, Hecen Mangosteen y Power Milk
+
+**Nombre comercial:** Combo Maltimenta
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -216,6 +239,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-12 · Fiber Balance, Colon Light y Bisxantone
 
+**Nombre comercial:** Combo Nara-Uva
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Fiber Balance | Envase de 420 g | 1 cucharada disuelta en un vaso con agua. | $569 MXN |
@@ -231,6 +256,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-13 · Fiber Balance, Sheyck Clorofila y Bisxantone
+
+**Nombre comercial:** Combo Verde-Plus
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -248,7 +275,7 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-14 · Sheyck Clorofila, Energy Max, Je Suis La Vie y Power Milk
 
-**Nombre comercial:** Vitality Upgrade System
+**Nombre comercial:** Combo Fresh-System
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -267,6 +294,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-15 · Omega Plus, Bisxantone y Hecen Mangosteen
 
+**Nombre comercial:** Combo Uva y Mar
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Omega Plus | 90 cápsulas | 2 cápsulas al día, antes del desayuno. | $571 MXN |
@@ -283,6 +312,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-16 · Hecen Mangosteen y Omega Plus
 
+**Nombre comercial:** Combo Mar y Chía
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Hecen Mangosteen | Botella de 750 ml | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $1,327 MXN |
@@ -296,6 +327,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-17 · Sheyck Clorofila, Bisxantone y Fiber Tabs
+
+**Nombre comercial:** Combo Frutimenta
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -313,6 +346,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-18 · Breathe Strong, Hecen Mangosteen y Sheyck Clorofila
 
+**Nombre comercial:** Combo Mar y Miel
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Breathe Strong | Envase de 490 ml | Cada 4 horas, de preferencia haciendo gárgaras por 30 segundos. No tomar alimentos ni agua en los 30 minutos siguientes. | $235 MXN |
@@ -327,6 +362,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-19 · Fiber Tabs, Sheyck Clorofila, Cardio Slim, Bisxantone y Energy Gel
+
+**Nombre comercial:** Combo Florimenta
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -346,6 +383,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-20 · Sheyck Clorofila, Fiber Balance y Je Suis La Vie
 
+**Nombre comercial:** Combo Citrimenta
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Sheyck Clorofila | Envase de 490 ml | Diluir 2 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $391 MXN |
@@ -361,6 +400,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-21 · Omega Plus, Memory Kids y Sheyck Clorofila
+
+**Nombre comercial:** Combo Mentachía
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -378,6 +419,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-22 · Sheyck Clorofila y Bisxantone
 
+**Nombre comercial:** Combo Gojimenta
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Sheyck Clorofila | Envase de 490 ml | Diluir 2 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $391 MXN |
@@ -393,7 +436,7 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-23 · Fiber Balance, Sheyck Clorofila, Colon Light y Bisxantone
 
-**Nombre comercial:** Combo Reset Digestivo
+**Nombre comercial:** Combo Frutimix
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -412,6 +455,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-24 · Omega Plus, Je Suis La Vie y Memory Kids
 
+**Nombre comercial:** Combo Vitachía
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Omega Plus | 90 cápsulas | 2 cápsulas al día, antes del desayuno. | $571 MXN |
@@ -428,6 +473,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-25 · Sheyck Clorofila, Fiber Balance, Je Suis La Vie y Memory Kids
+
+**Nombre comercial:** Combo Vitamenta
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -447,6 +494,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-26 · Super Leche Sin Lactosa, Star Bone, Je Suis La Vie y Memory Kids
 
+**Nombre comercial:** Combo Club-Calcio
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Super Leche Sin Lactosa | Envase de 490 g | 2 cucharadas en un vaso con agua o leche, en ayunas, 30 minutos antes de desayuno, comida y cena. | $736 MXN |
@@ -465,6 +514,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-27 · Fiber Balance, Sheyck Clorofila, Bisxantone y Hecen Mangosteen
 
+**Nombre comercial:** Combo Tropimenta
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Fiber Balance | Envase de 420 g | 1 cucharada disuelta en un vaso con agua. | $569 MXN |
@@ -482,7 +533,7 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-28 · Memory Kids, Rica Leche y Power Milk
 
-**Nombre comercial:** Combo Desarrollo Escolar
+**Nombre comercial:** Combo Maltimix
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -501,6 +552,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-29 · Memory Kids y Power Milk
 
+**Nombre comercial:** Combo Maltivita
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Memory Kids | 60 tabletas | Adultos: 2 tabletas después de la comida principal. | $551 MXN |
@@ -515,6 +568,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-30 · Hecen Mangosteen, Omega Plus y Je Suis La Vie
+
+**Nombre comercial:** Combo Mar y Goji
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -532,6 +587,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-31 · Fiber Tabs, Colon Light y Bisxantone
 
+**Nombre comercial:** Combo Uva y Goji
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Fiber Tabs | 90 capletas | 1 capleta, 30 minutos antes de desayuno, comida y cena, con un vaso de agua completo por capleta. | $523 MXN |
@@ -547,6 +604,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-32 · Je Suis La Vie, Memory Kids y Power Milk
+
+**Nombre comercial:** Combo Top-Frut
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -565,6 +624,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-33 · Bisxantone, Colon Light, Shape Maker Café, Power Milk y Control Fast
 
+**Nombre comercial:** Combo Top-Club
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Bisxantone | Botella de 1/2 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $545 MXN |
@@ -582,6 +643,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-34 · Power Milk, Super Leche Sin Lactosa, Memory Kids, Bisxantone y Sweet Free
+
+**Nombre comercial:** Combo Full Crew
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -602,6 +665,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-35 · Bisxantone, Omega Plus, Cardio Slim y Energy Gel
 
+**Nombre comercial:** Combo Fruti-Flor
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Bisxantone | Botella de 1/2 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $545 MXN |
@@ -617,6 +682,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-36 · Je Suis La Vie, Fiber Balance, Colon Light y Hecen Mangosteen
+
+**Nombre comercial:** Combo Mar y Naranja
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -635,7 +702,7 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-37 · Colon Light, Je Suis La Vie y Star Bone
 
-**Nombre comercial:** Protocolo Estética Estructural
+**Nombre comercial:** Combo Secret Carpet
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -651,6 +718,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-38 · Fiber Balance, Colon Light, Energy Gel, Control Fast y Sheyck Clorofila
+
+**Nombre comercial:** Combo All Access
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -670,6 +739,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-39 · Hecen Mangosteen, Omega Plus y Memory Kids
 
+**Nombre comercial:** Combo Vita-Mar
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Hecen Mangosteen | Botella de 750 ml | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $1,327 MXN |
@@ -687,7 +758,7 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-40 · Je Suis La Vie, Fiber Balance, Colon Light y Sheyck Clorofila
 
-**Nombre comercial:** Combo Asimilación de Nutrientes
+**Nombre comercial:** Combo Mentaranja
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
@@ -706,6 +777,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 
 ## C-41 · Bisxantone, Colon Light y Sheyck Clorofila
 
+**Nombre comercial:** Combo Yerbafruta
+
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|
 | Bisxantone | Botella de 1/2 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $545 MXN |
@@ -721,6 +794,8 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 > Los productos de este combo no son medicamentos. Su consumo es responsabilidad de quien los recomienda y de quien los usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 
 ## C-42 · Bisxantone, Fiber Tabs, Colon Light y Sheyck Clorofila Max
+
+**Nombre comercial:** Combo Mentamax
 
 | Incluye | Presentación | Modo de uso declarado | Precio |
 |---|---|---|---|

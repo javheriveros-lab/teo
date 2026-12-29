@@ -7,6 +7,9 @@ de la empresa y nunca se revela.
 """
 
 import math
+import re
+
+from product_images import _normalize
 
 # Origen oculto de la empresa (resuelto una sola vez desde el enlace de Google Maps que dio el
 # negocio). NUNCA se debe incluir en un mensaje de cara al cliente ni en el reporte que se le
@@ -110,6 +113,8 @@ COMBO_PRODUCTS = {
     "combo longevidad celular": ["je suis la vie", "hecen mangosteen", "memory kids"],
     "combo blindaje cardiovascular": ["cardio slim", "bisxantone", "omega plus"],
     "protocolo reconstrucción articular": ["omega plus", "bisxantone", "star bone", "super leche", "memory kids"],
+    # Nombre visible: "Biological Code" (ver COMBO_NAMES). La clave no cambia: está guardada en package_profiles.
+    # PENDIENTE de revisión sanitaria: Colon Light y Fiber Tabs contienen hoja sen (efecto laxante) y van juntos.
     "combo detox": ["sheyck clorofila", "colon light", "fiber tabs", "bisxantone"],
     "combo respiratorio": ["breathe strong", "sheyck clorofila", "bisxantone", "memory kids"],
     "combo circulatorio muscular": ["omega plus", "bisxantone"],
@@ -154,6 +159,134 @@ COMBO_PRODUCTS = {
 }
 
 
+# Código neutro de cada combo (el mismo de docs/fichas_tecnicas_combos.md) -> claves de COMBO_PRODUCTS con esa
+# composición. Las claves son nombres internos: muchas aluden a una enfermedad, un órgano o un efecto, y el art. 174 del
+# Reglamento de Control Sanitario de Productos y Servicios no permite esas denominaciones en suplementos. Al cliente se
+# le muestra el nombre de COMBO_NAMES (ver compliance.py); los códigos y nombres anteriores se reconocen al cotizar.
+COMBO_CODES = {
+    "C-01": ["combo alergias"],
+    "C-02": ["combo anemia"],
+    "C-03": ["combo longevidad celular"],
+    "C-04": ["combo blindaje cardiovascular", "combo lípidos"],
+    "C-05": ["protocolo reconstrucción articular"],
+    "C-06": ["combo detox"],
+    "C-07": ["combo respiratorio"],
+    "C-08": ["combo circulatorio muscular"],
+    "C-09": ["combo buena circulación"],
+    "C-10": ["combo blindaje neuro-cognitivo"],
+    "C-11": ["protocolo control glucémico"],
+    "C-12": ["combo diverticulosis"],
+    "C-13": ["protocolo fluidez digestiva"],
+    "C-14": ["vitality upgrade system"],
+    "C-15": ["protocolo desinflamación", "combo fibrosis quística"],
+    "C-16": ["combo vitalidad hormonal", "combo armonización dérmica"],
+    "C-17": ["combo restauración digestiva", "combo restauración mucosa"],
+    "C-18": ["combo blindaje respiratorio"],
+    "C-19": ["combo hemorroides"],
+    "C-20": ["combo purificación hepática"],
+    "C-21": ["combo optimización cognitiva"],
+    "C-22": ["protocolo estabilización neuro-emocional"],
+    "C-23": ["combo reset digestivo"],
+    "C-24": ["protocolo blindaje cognitivo"],
+    "C-25": ["combo migraña"],
+    "C-26": ["combo densidad ósea"],
+    "C-27": ["combo salud de colon"],
+    "C-28": ["combo desarrollo escolar"],
+    "C-29": ["combo crecimiento infantil"],
+    "C-30": ["combo soporte prostático"],
+    "C-31": ["combo drenaje sistémico"],
+    "C-32": ["protocolo blindaje inmunológico"],
+    "C-33": ["protocolo sobrepeso"],
+    "C-34": ["combo hipertrofia"],
+    "C-35": ["combo varices"],
+    "C-36": ["combo úlcera varicosa"],
+    "C-37": ["protocolo estética estructural"],
+    "C-38": ["combo ligereza abdominal"],
+    "C-39": ["combo agudeza visual"],
+    "C-40": ["combo asimilación de nutrientes"],
+    "C-41": ["combo cistitis"],
+    "C-42": ["combo colitis"],
+}
+
+# Nombre comercial de cada combo (se muestra siempre con "Combo" antes). Son solo nombres: no deben aludir a una enfermedad, un
+# síntoma, un órgano ni un efecto (art. 174), y menos al nombre interno. Para cambiar uno, basta editarlo aquí y en la ficha.
+COMBO_NAMES = {
+    "C-01": "Menta y Miel",
+    "C-02": "Mar y Menta",
+    "C-03": "Uva-Mix",
+    "C-04": "Chia-Maica",
+    "C-05": "Calci-Vita",
+    "C-06": "Biological Code",
+    "C-07": "Miel y Uva",
+    "C-08": "Uva y Chía",
+    "C-09": "Mentamaica",
+    "C-10": "Vitafruta",
+    "C-11": "Maltimenta",
+    "C-12": "Nara-Uva",
+    "C-13": "Verde-Plus",
+    "C-14": "Fresh-System",
+    "C-15": "Uva y Mar",
+    "C-16": "Mar y Chía",
+    "C-17": "Frutimenta",
+    "C-18": "Mar y Miel",
+    "C-19": "Florimenta",
+    "C-20": "Citrimenta",
+    "C-21": "Mentachía",
+    "C-22": "Gojimenta",
+    "C-23": "Frutimix",
+    "C-24": "Vitachía",
+    "C-25": "Vitamenta",
+    "C-26": "Club-Calcio",
+    "C-27": "Tropimenta",
+    "C-28": "Maltimix",
+    "C-29": "Maltivita",
+    "C-30": "Mar y Goji",
+    "C-31": "Uva y Goji",
+    "C-32": "Top-Frut",
+    "C-33": "Top-Club",
+    "C-34": "Full Crew",
+    "C-35": "Fruti-Flor",
+    "C-36": "Mar y Naranja",
+    "C-37": "Secret Carpet",
+    "C-38": "All Access",
+    "C-39": "Vita-Mar",
+    "C-40": "Mentaranja",
+    "C-41": "Yerbafruta",
+    "C-42": "Mentamax",
+}
+# Nombre comercial normalizado -> clave interna. Se acepta con o sin la palabra "combo".
+COMBO_ALIASES = {_normalize(name): COMBO_CODES[code][0] for code, name in COMBO_NAMES.items()}
+
+_CODE_OF_KEY = {key: code for code, keys in COMBO_CODES.items() for key in keys}
+_KEYS_BY_LENGTH = sorted(((_normalize(k), k) for k in COMBO_PRODUCTS), key=lambda item: -len(item[0]))
+# "Chia-Maica" también se reconoce escrito "chia maica" o "chiamaica".
+_ALIAS_IN_TEXT = re.compile(r"\b(" + "|".join(a.replace(" ", " ?") for a in sorted(COMBO_ALIASES, key=len, reverse=True))
+                            + r")\b")
+_KEY_BY_ALIAS = {alias.replace(" ", ""): key for alias, key in COMBO_ALIASES.items()}
+_CODE_IN_TEXT = re.compile(r"\b(?:combos?|protocolos?)\s+c\s?0?(\d{1,2})\b|^c\s?0?(\d{1,2})\b")
+
+
+def combo_code(key: str) -> str:
+    return _CODE_OF_KEY[key]
+
+
+def resolve_combo(text: str):
+    """Clave de COMBO_PRODUCTS que corresponde a `text`, por código ("Combo C-07") o por nombre; None si no es combo."""
+    norm = _normalize(text or "")
+    if not norm:
+        return None
+    match = _CODE_IN_TEXT.search(norm)
+    if match:
+        keys = COMBO_CODES.get(f"C-{int(match.group(1) or match.group(2)):02d}")
+        if keys:
+            return keys[0]
+    for key_norm, key in _KEYS_BY_LENGTH:
+        if key_norm in norm:
+            return key
+    match = _ALIAS_IN_TEXT.search(norm)
+    return _KEY_BY_ALIAS[match.group(1).replace(" ", "")] if match else None
+
+
 def _weight_for_single_product(name_lower: str) -> float:
     if name_lower in PRODUCT_WEIGHTS_KG:
         return PRODUCT_WEIGHTS_KG[name_lower]
@@ -171,11 +304,11 @@ def estimate_weight_breakdown(product_or_combo_name: str) -> tuple:
 
     name_lower = product_or_combo_name.strip().lower()
 
-    for combo_name, products in COMBO_PRODUCTS.items():
-        if combo_name in name_lower:
-            breakdown = [(p.title(), _weight_for_single_product(p)) for p in products]
-            total = round(sum(w for _, w in breakdown), 3)
-            return breakdown, total
+    combo = resolve_combo(name_lower)
+    if combo:
+        breakdown = [(p.title(), _weight_for_single_product(p)) for p in COMBO_PRODUCTS[combo]]
+        total = round(sum(w for _, w in breakdown), 3)
+        return breakdown, total
 
     weight = _weight_for_single_product(name_lower)
     return [(product_or_combo_name, weight)], weight
@@ -256,13 +389,14 @@ def estimate_box_dimensions_from_products(product_or_combo_name: str) -> tuple:
 
     name_lower = product_or_combo_name.strip().lower()
 
-    for combo_name, products in COMBO_PRODUCTS.items():
-        if combo_name in name_lower:
-            dims = [_dimensions_for_single_product(p) for p in products]
-            ancho = max(d[0] for d in dims)
-            alto = max(d[1] for d in dims)
-            largo = DEFAULT_DEPTH_CM * len(products)
-            return largo, ancho, alto
+    combo = resolve_combo(name_lower)
+    if combo:
+        products = COMBO_PRODUCTS[combo]
+        dims = [_dimensions_for_single_product(p) for p in products]
+        ancho = max(d[0] for d in dims)
+        alto = max(d[1] for d in dims)
+        largo = DEFAULT_DEPTH_CM * len(products)
+        return largo, ancho, alto
 
     ancho, alto = _dimensions_for_single_product(name_lower)
     return DEFAULT_DEPTH_CM, ancho, alto

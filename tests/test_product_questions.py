@@ -59,8 +59,8 @@ def run(coro):
     return asyncio.run(coro)
 
 
-EXPLICACION = ("Control One es un suplemento de apoyo digestivo: se toman 2 cápsulas al día antes del desayuno "
-               "con un vaso de agua.")
+EXPLICACION = ("Control One es un suplemento alimenticio con fibra, vitamina C y cromo: se toman 2 cápsulas al día antes "
+               "del desayuno con un vaso de agua.")
 
 
 class DetectorDeConsulta(unittest.TestCase):
@@ -171,7 +171,8 @@ class ClientePreguntaPorProducto(unittest.TestCase):
 
     def test_consulta_de_producto_agrega_la_nota(self):
         reply, messages = self.ask("¿Cómo funciona Control One?")
-        self.assertEqual(reply, EXPLICACION)
+        self.assertTrue(reply.startswith(EXPLICACION))
+        self.assertIn("no son medicamentos", reply)      # leyenda la primera vez que se habla de un producto
         notes = [m["content"] for m in messages if m["role"] == "system"]
         self.assertTrue(any("CONSULTA DE PRODUCTO (Control One)" in n for n in notes))
 

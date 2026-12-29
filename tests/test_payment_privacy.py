@@ -327,7 +327,10 @@ class BotonesDeControl(Base):
             question = self.http.buttons_to(phone)[-1]
             text = question["body"]["text"]
             self.assertIn(f"¿Aceptas el pago de Marta López (pedido {order['id']})?", text)
-            self.assertIn("Combo Detox", text)
+            # Pedido guardado con el nombre anterior: el filtro de salida lo manda con el nuevo.
+            self.assertIn("Producto: Combo Detox\n", text)
+            sent = main._scrub_payload({"to": phone, "type": "interactive", "interactive": question})
+            self.assertIn("Producto: Combo Biological Code\n", sent["interactive"]["body"]["text"])
             self.assertIn("revisa en la cuenta bancaria", text)
             self.assertNotIn("#", text)
             self.assertNotIn(CLIENTE[-10:], text)

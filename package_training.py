@@ -8,15 +8,14 @@ automático del envío no cambia). Nada de esto interfiere con el flujo del clie
 import logging
 
 import client_ref
+import compliance
 import storage
-from product_images import _normalize
-from shipping import COMBO_PRODUCTS
+from shipping import resolve_combo
 
 logger = logging.getLogger("teo.paquetes")
 
 MAX_SAMPLES = 5
 LIMITS = {"lado_cm": (1, 200), "peso_kg": (0.05, 70), "costo": (0, 5000)}
-_COMBOS = sorted(((_normalize(k), k) for k in COMBO_PRODUCTS), key=lambda item: -len(item[0]))
 
 _cfg = {"send_text": None}   # async (http, to, text) -> None  (con retención de team_hours)
 _logistics_phone = None
@@ -30,17 +29,11 @@ def configure(send_text, logistics_phone: str) -> None:
 
 def combo_key(product: str):
     """Nombre canónico del combo/protocolo contenido en `product`, o None si es un producto suelto."""
-    norm = _normalize(product or "")
-    if not norm:
-        return None
-    for key_norm, key in _COMBOS:
-        if key_norm in norm:
-            return key
-    return None
+    return resolve_combo(product)
 
 
 def _label(key: str) -> str:
-    return key.title()
+    return compliance.client_name(key)
 
 
 def should_ask(order: dict) -> bool:

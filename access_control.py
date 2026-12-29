@@ -202,8 +202,8 @@ def stage_note(phone: str):
                 "Entrenamiento. Si aún faltan datos de calibración (objetivo, peso/estatura aproximados, horarios de "
                 "comida, hora/nivel/tipo de entrenamiento, restricciones), pídeselos de forma conversacional y "
                 f"guárdalos con `guardar_datos_calibracion`. Datos ya guardados: {known}. Con los datos completos, arma "
-                "su plan con `guardar_plan_semanal`. Explica causa y efecto biológico, sin promesas médicas ni "
-                "diagnósticos.")
+                "su plan con `guardar_plan_semanal`. Explica lo que contiene cada producto y su horario, sin "
+                "atribuirle efectos sobre la salud ni hacer diagnósticos.")
     if state.get("es_distribuidor_verificado"):
         return None
     if state.get("tope_alcanzado"):
@@ -212,5 +212,5 @@ def stage_note(phone: str):
                 "su producto o combo. Su plan completo se habilita después de su compra confirmada.")
     used = state.get("mensajes_orientacion", 0)
     return (f"PROSPECTO SIN COMPRA ({used}/{MAX_MENSAJES_ORIENTACION} mensajes de orientación): da orientación breve y "
-            "valiosa enfocada en su malestar y en el producto o combo ideal, pero NO armes su plan completo ni su "
+            "valiosa sobre lo que contiene el producto o combo que le interesa, pero NO armes su plan completo ni su "
             "calendario (se habilitan después de comprar). Invítalo con calidez a avanzar con su pedido.")

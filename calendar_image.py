@@ -5,6 +5,9 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from compliance import client_name, combo_contents
+from shipping import COMBO_CODES, COMBO_PRODUCTS
+
 FONTS_DIR = Path(__file__).parent / "fonts"
 FONT_REGULAR = FONTS_DIR / "Roboto-Regular.ttf"
 FONT_BOLD = FONTS_DIR / "Roboto-Bold.ttf"
@@ -34,45 +37,24 @@ def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(path), size)
 
 
-# Vista general por categoría del catálogo — mantener en sync manualmente con la sección
-# "CATÁLOGO DE PROTOCOLOS/COMBOS" del SYSTEM_PROMPT en main.py si ese catálogo cambia.
-CATALOG_CATEGORIES = [
-    ("Digestivo", [
-        "Combo Detox", "Protocolo Fluidez Digestiva", "Combo Restauración Digestiva",
-        "Combo Reset Digestivo", "Combo Diverticulosis", "Combo Salud de Colon",
-        "Combo Restauración Mucosa", "Combo Asimilación de Nutrientes", "Combo Cistitis",
-        "Combo Colitis", "Combo Ligereza Abdominal", "Combo Drenaje Sistémico",
-    ]),
-    ("Cardiovascular y circulación", [
-        "Combo Blindaje Cardiovascular", "Combo Circulatorio Muscular", "Combo Buena Circulación",
-        "Combo Lípidos", "Combo Varices", "Combo Úlcera Varicosa", "Combo Hemorroides",
-    ]),
-    ("Inmune y respiratorio", [
-        "Combo Alergias", "Combo Respiratorio", "Combo Blindaje Respiratorio",
-        "Protocolo Blindaje Inmunológico", "Combo Fibrosis Quística",
-    ]),
-    ("Cognitivo y emocional", [
-        "Combo Longevidad Celular", "Combo Blindaje Neuro-Cognitivo", "Protocolo Blindaje Cognitivo",
-        "Protocolo Estabilización Neuro-Emocional", "Combo Migraña", "Combo Optimización Cognitiva",
-        "Combo Agudeza Visual",
-    ]),
-    ("Articular y óseo", [
-        "Protocolo Reconstrucción Articular", "Combo Densidad Ósea",
-    ]),
-    ("Metabólico y peso", [
-        "Protocolo Control Glucémico", "Protocolo Sobrepeso", "Combo Hipertrofia",
-        "Vitality Upgrade System", "Combo Anemia", "Protocolo Desinflamación",
-    ]),
-    ("Estética y piel", [
-        "Protocolo Estética Estructural", "Combo Armonización Dérmica",
-    ]),
-    ("Vitalidad y próstata", [
-        "Combo Vitalidad Hormonal", "Combo Soporte Prostático",
-    ]),
-    ("Niños", [
-        "Combo Desarrollo Escolar", "Combo Crecimiento Infantil",
-    ]),
+# Vista general del catálogo, agrupada por lo que contiene cada combo (nunca por enfermedad, órgano o efecto).
+# Sale de shipping.COMBO_PRODUCTS, así que no hay que mantenerla a mano.
+CATALOG_GROUPS = [
+    ("Con proteína en polvo", {"power milk", "power shake", "rica leche", "super leche"}),
+    ("Con ácidos grasos omega", {"omega plus"}),
+    ("Con fibra", {"fiber balance", "fiber tabs"}),
+    ("Extractos de frutas y plantas", set()),
 ]
+
+
+def catalog_categories() -> list:
+    """[(grupo, [(nombre para el cliente, contenido)])], un renglón por composición distinta."""
+    groups = [(name, []) for name, _ in CATALOG_GROUPS]
+    for keys in COMBO_CODES.values():
+        products = set(COMBO_PRODUCTS[keys[0]])
+        index = next(i for i, (_, wanted) in enumerate(CATALOG_GROUPS) if not wanted or wanted & products)
+        groups[index][1].append((client_name(keys[0]), combo_contents(keys[0])))
+    return groups
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int) -> list:
@@ -202,16 +184,23 @@ def render_catalog_infographic() -> bytes:
     title_font = _font(34, bold=True)
     subtitle_font = _font(18)
     category_font = _font(20, bold=True)
-    item_font = _font(17)
+    item_font = _font(16)
 
     col_width = (WIDTH - 3 * MARGIN) // 2
-    line_h = 25
+    line_h = 22
+    item_gap = 8
     cat_gap = 14
     cat_header_h = 30
 
+    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    categories = [
+        (name, [_wrap(measure, f"• {title}: {contents}", item_font, col_width - 12) for title, contents in items])
+        for name, items in catalog_categories()
+    ]
+
     def _category_height(category):
         _name, items = category
-        return cat_header_h + len(items) * line_h + cat_gap
+        return cat_header_h + sum(len(lines) * line_h + item_gap for lines in items) + cat_gap
 
     def _column_height(categories):
         return sum(_category_height(c) for c in categories)
@@ -220,7 +209,7 @@ def render_catalog_infographic() -> bytes:
     # queden visualmente balanceadas sin importar cuántos ítems tenga cada categoría.
     left_categories, right_categories = [], []
     left_h = right_h = 0
-    for category in CATALOG_CATEGORIES:
+    for category in categories:
         if left_h <= right_h:
             left_categories.append(category)
             left_h += _category_height(category)
@@ -235,10 +224,10 @@ def render_catalog_infographic() -> bytes:
     draw = ImageDraw.Draw(img)
 
     draw.rectangle([0, 0, WIDTH, HEADER_H], fill=COLOR_HEADER_BG)
-    draw.text((MARGIN, 30), "Catálogo de Protocolos I'AM", font=title_font, fill=COLOR_HEADER_TEXT)
+    draw.text((MARGIN, 30), "Catálogo de combos I'AM", font=title_font, fill=COLOR_HEADER_TEXT)
     draw.text(
         (MARGIN, 82),
-        "Optimización biológica por categoría — cuéntame tu caso y te recomiendo el indicado",
+        "Suplementos alimenticios agrupados por lo que contienen. No son medicamentos.",
         font=subtitle_font,
         fill=COLOR_HEADER_TEXT,
     )
@@ -248,9 +237,11 @@ def render_catalog_infographic() -> bytes:
         for name, items in categories:
             draw.text((x, y), name, font=category_font, fill=COLOR_ACCENT)
             y += cat_header_h
-            for item in items:
-                draw.text((x + 12, y), f"• {item}", font=item_font, fill=COLOR_TEXT)
-                y += line_h
+            for lines in items:
+                for line in lines:
+                    draw.text((x + 12, y), line, font=item_font, fill=COLOR_TEXT)
+                    y += line_h
+                y += item_gap
             y += cat_gap
 
     _draw_column(left_categories, MARGIN)
@@ -281,7 +272,7 @@ def render_protocol_image(title: str, products: list) -> bytes:
     footer_font = _font(14)
 
     draw.rectangle([0, 0, WIDTH, HEADER_H], fill=COLOR_HEADER_BG)
-    draw.text((MARGIN, 34), "Recomendado para ti", font=subtitle_font, fill=COLOR_ACCENT)
+    draw.text((MARGIN, 34), "Suplementos alimenticios I'AM", font=subtitle_font, fill=COLOR_ACCENT)
     for i, line in enumerate(_wrap(draw, title, title_font, WIDTH - 2 * MARGIN)[:2]):
         draw.text((MARGIN, 62 + i * 38), line, font=title_font, fill=COLOR_HEADER_TEXT)
 

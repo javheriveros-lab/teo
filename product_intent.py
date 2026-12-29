@@ -47,14 +47,15 @@ def note(text: str) -> str:
     if not product:
         return ""
     personal = bool(_PERSONAL.search(_plain(text)))
-    after = ("Como además mencionó algo personal (síntoma, condición o protocolo para su caso), DESPUÉS de explicar "
-             "el producto puedes hacer solo las preguntas indispensables para orientarle."
+    after = ("Como además mencionó algo personal (síntoma, condición o algo para su caso), DESPUÉS de explicar "
+             "el producto dile con empatía que un suplemento no está pensado para eso y que lo consulte con su médico "
+             "antes de tomarlo. No lo relaciones con lo que contó."
              if personal else
              "No pidas síntomas, edad, alergias, medicamentos ni casos clínicos: no los trajo y no hacen falta para "
              "explicar un producto. Si quiere algo para su caso, ya lo pedirá.")
     return (f"CONSULTA DE PRODUCTO ({product}): la persona pregunta qué es, para qué sirve o cómo funciona "
             f"{product}. Explicar un producto NO es recomendarlo. Responde PRIMERO y directo con una explicación "
-            f"clara y útil: qué es, para qué sirve (con el vocabulario aprobado, como apoyo, nunca como cura), cómo "
-            f"actúa y cómo se toma. Consulta `obtener_detalle_producto` con \"{product}\" para la ficha real y no "
-            f"inventes ingredientes ni mecanismos. Si aplica, una aclaración breve de uso responsable va AL FINAL, "
+            f"clara y útil: qué es, qué contiene, qué aporta a la alimentación y cómo se toma, sin atribuirle efectos "
+            f"sobre la salud ni relacionarlo con enfermedades, síntomas u órganos. Consulta `obtener_detalle_producto` con \"{product}\" para la ficha real y no "
+            f"inventes ingredientes ni efectos. Si aplica, una aclaración breve de uso responsable va AL FINAL, "
             f"sin bloquear la respuesta. {after}")

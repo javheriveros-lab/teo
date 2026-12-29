@@ -39,7 +39,7 @@ DAILY_TIPS = [
     "Caminar 10 minutos después de comer puede ayudar a tu digestión y a tus niveles de energía.",
     "Reducir el azúcar añadido poco a poco es más sostenible que eliminarlo de golpe.",
     "Preparar tus comidas con anticipación hace mucho más fácil mantener la constancia.",
-    "Un domingo de descanso también es parte del protocolo: tu cuerpo se repara mientras descansas.",
+    "Un domingo de descanso también es parte de tu rutina.",
 ]
 
 # Micro-metas sugeridas para el resumen semanal (rotación simple, no un motor dinámico).

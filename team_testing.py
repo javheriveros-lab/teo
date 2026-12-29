@@ -95,14 +95,14 @@ TEST_STEPS = {
     "control": [
         ("Modo mi plan y compra de cliente con envío",
          "• Escribe *mi plan* para hablar conmigo como cliente.\n"
-         "• Pide un producto (EJEMPLO: \"quiero el Combo Detox\") y mándame tu ubicación con el clip 📎 (o una dirección de "
+         "• Pide un producto (EJEMPLO: \"quiero el Combo Biological Code\") y mándame tu ubicación con el clip 📎 (o una dirección de "
          "otro estado para probar un envío foráneo).\n"
          "• Avísale a Armando que es una prueba para que apruebe la cotización; elige tu paquetería y revisa el total "
          "(producto + envío) y los datos de pago.\n"
          "• Manda una captura de prueba como comprobante (después la rechazas desde *modo staff* con su número de pedido; EJEMPLO: \"rechazado #12, "
          "prueba\")."),
         ("Registrarte y operar como distribuidor",
-         "• Sigue en *mi plan* y escribe tu ID y el producto (EJEMPLO: \"ya soy distribuidor, mi ID es IAM-PRUEBA-1 y quiero el Combo Detox\").\n"
+         "• Sigue en *mi plan* y escribe tu ID y el producto (EJEMPLO: \"ya soy distribuidor, mi ID es IAM-PRUEBA-1 y quiero el Combo Biological Code\").\n"
          "• Avísale a Belén que es prueba para que lo valide con su %; te debe llegar tu precio con descuento.\n"
          "• Ya validado, pregunta por otro producto (EJEMPLO: \"¿cuánto me queda el Protocolo Sobrepeso?\"): el descuento debe aplicarse solo, sin "
          "pedirte el ID otra vez.\n"
@@ -110,7 +110,7 @@ TEST_STEPS = {
          "una inscripción con un pedido en curso, para no mezclar pagos."),
         ("Registrar a un nuevo distribuidor",
          "• En *mi plan* pide inscribir a un socio con tu ID (EJEMPLO: \"quiero inscribir a un nuevo socio, mi ID es IAM-PRUEBA-1\").\n"
-         "• Revisa que te llegue en mensajes cortos y en este orden: 1) beneficios (Combo Detox gratis y el descuento), "
+         "• Revisa que te llegue en mensajes cortos y en este orden: 1) beneficios (Combo Biological Code gratis y el descuento), "
          "2) precio, 3) datos de pago y 4) la petición de la captura de pantalla.\n"
          "• Dame el nombre y WhatsApp de un invitado de prueba (que no sea del equipo)."),
         ("Cierre de tu circuito",

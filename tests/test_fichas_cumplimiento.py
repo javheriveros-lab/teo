@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from pricing import PUBLIC_PRICES, quote_public_price
 from product_details import PRODUCT_DETAIL_FILES
 from product_images import _normalize
-from shipping import COMBO_PRODUCTS
+from shipping import COMBO_CODES, COMBO_PRODUCTS
 
 PRODUCTOS = (ROOT / "docs" / "fichas_tecnicas_productos.md").read_text(encoding="utf-8")
 COMBOS = (ROOT / "docs" / "fichas_tecnicas_combos.md").read_text(encoding="utf-8")
@@ -28,52 +28,8 @@ PROHIBIDO = re.compile(
     r"hemorroides|varices|varicosa|ulcera\w*|artritis|osteoporosis|fibrosis|diverticul\w*|alergias|obesidad|sobrepeso|"
     r"alzheimer|parkinson|prostat\w*|depresion|ansiedad|insomnio|telomer\w*|cofepris|paciente|100\s*%)\b")
 
-# Ficha -> combos del catálogo con esa composición. En las fichas no se muestran los nombres comerciales que aluden a
-# una enfermedad, un órgano o un efecto; aquí queda la equivalencia para el equipo.
-FICHAS_DE_COMBOS = {
-    "C-01": ["combo alergias"],
-    "C-02": ["combo anemia"],
-    "C-03": ["combo longevidad celular"],
-    "C-04": ["combo blindaje cardiovascular", "combo lípidos"],
-    "C-05": ["protocolo reconstrucción articular"],
-    "C-06": ["combo detox"],
-    "C-07": ["combo respiratorio"],
-    "C-08": ["combo circulatorio muscular"],
-    "C-09": ["combo buena circulación"],
-    "C-10": ["combo blindaje neuro-cognitivo"],
-    "C-11": ["protocolo control glucémico"],
-    "C-12": ["combo diverticulosis"],
-    "C-13": ["protocolo fluidez digestiva"],
-    "C-14": ["vitality upgrade system"],
-    "C-15": ["protocolo desinflamación", "combo fibrosis quística"],
-    "C-16": ["combo vitalidad hormonal", "combo armonización dérmica"],
-    "C-17": ["combo restauración digestiva", "combo restauración mucosa"],
-    "C-18": ["combo blindaje respiratorio"],
-    "C-19": ["combo hemorroides"],
-    "C-20": ["combo purificación hepática"],
-    "C-21": ["combo optimización cognitiva"],
-    "C-22": ["protocolo estabilización neuro-emocional"],
-    "C-23": ["combo reset digestivo"],
-    "C-24": ["protocolo blindaje cognitivo"],
-    "C-25": ["combo migraña"],
-    "C-26": ["combo densidad ósea"],
-    "C-27": ["combo salud de colon"],
-    "C-28": ["combo desarrollo escolar"],
-    "C-29": ["combo crecimiento infantil"],
-    "C-30": ["combo soporte prostático"],
-    "C-31": ["combo drenaje sistémico"],
-    "C-32": ["protocolo blindaje inmunológico"],
-    "C-33": ["protocolo sobrepeso"],
-    "C-34": ["combo hipertrofia"],
-    "C-35": ["combo varices"],
-    "C-36": ["combo úlcera varicosa"],
-    "C-37": ["protocolo estética estructural"],
-    "C-38": ["combo ligereza abdominal"],
-    "C-39": ["combo agudeza visual"],
-    "C-40": ["combo asimilación de nutrientes"],
-    "C-41": ["combo cistitis"],
-    "C-42": ["combo colitis"],
-}
+# Ficha -> combos del catálogo con esa composición (los nombres internos no se muestran al cliente).
+FICHAS_DE_COMBOS = COMBO_CODES
 
 
 # Dos claves de PUBLIC_PRICES para el mismo producto.

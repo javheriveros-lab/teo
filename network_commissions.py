@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import pricing
 import storage
+from channel_config import mask_phone
 from scheduler import TIMEZONE
 
 logger = logging.getLogger("teo.comisiones")
@@ -143,7 +144,7 @@ def record_purchase(order: dict) -> bool:
         order.get("discount_pct"), round(paid, 2),
     )
     if saved:
-        logger.info("Compra de red registrada: orden %s de %s (líder %s, %s).", order["id"], order["phone"],
+        logger.info("Compra de red registrada: orden %s de %s (líder %s, %s).", order["id"], mask_phone(order["phone"]),
                     profile["sponsor_empresario_id"], money(paid))
     return saved
 
@@ -370,7 +371,7 @@ async def _deliver_or_queue(http, phone: str, kind: str, ref_id: int, send_now, 
         return "entregado"
     storage.queue_delivery(phone, kind, ref_id)
     sent = await _cfg["send_template"](http, phone, template, params)
-    logger.info("%s para %s en espera de respuesta (plantilla %s: %s).", kind, phone, template, "ok" if sent else "falló")
+    logger.info("%s para %s en espera de respuesta (plantilla %s: %s).", kind, mask_phone(phone), template, "ok" if sent else "falló")
     return "en_espera"
 
 
@@ -436,7 +437,7 @@ async def on_inbound(http, phone: str) -> None:
                 if line and line["delivery_status"] != "entregado":
                     await _deliver_leader_now(http, storage.get_commission_run(line["run_id"]), line)
         except Exception:
-            logger.exception("No se pudo entregar %s %s a %s.", item["kind"], item["ref_id"], phone)
+            logger.exception("No se pudo entregar %s %s a %s.", item["kind"], item["ref_id"], mask_phone(phone))
 
 
 # ---------------------------------------------------------------------------
@@ -528,7 +529,7 @@ async def validate_report(http, staff_phone: str = None, **_ignored) -> str:
     for line in lines:
         if not (line.get("commission") or 0) > 0:
             storage.update_commission_line(line["id"], delivery_status="sin_comision")
-    logger.info("Reporte de comisiones %s validado por %s.", run["period_key"], staff_phone)
+    logger.info("Reporte de comisiones %s validado por %s.", run["period_key"], mask_phone(staff_phone))
     if not _next_pending_proof(run["id"]):
         storage.set_commission_run_status(run["id"], "entregado")
         return "✅ Reporte validado. No hay comisiones por pagar en este periodo."
@@ -576,7 +577,7 @@ async def on_control_document(http, phone: str, document: dict) -> bool:
     total = sum(float(l.get("commission") or 0) for l in lines)
     await _say(http, phone, f"📥 Recibí tu Excel. {changes}{unknown}\n\nNuevo total a pagar: *{money(total)}*. "
                             f"Si así queda, respóndeme \"correcto\" para validarlo.")
-    logger.info("Excel corregido de comisiones %s recibido de %s: %s cambio(s).", run["period_key"], phone,
+    logger.info("Excel corregido de comisiones %s recibido de %s: %s cambio(s).", run["period_key"], mask_phone(phone),
                 len(result["changes"]))
     return True
 

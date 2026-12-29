@@ -1906,7 +1906,7 @@ async def _save_customer_name(sender_phone: str, nombre: str = None) -> str:
 
 async def _escalate_to_human(sender_phone: str, motivo: str = None, resumen: str = None) -> str:
     logger.warning(
-        "ESCALATION: %s | motivo=%s | resumen=%s", sender_phone, motivo or "otro", resumen or "(sin resumen)"
+        "ESCALATION: %s | motivo=%s | resumen=%d car.", memory.mask(sender_phone), motivo or "otro", len(resumen or "")
     )
     customer = storage.get_customer(sender_phone)
     name = customer.get("name") if customer else None
@@ -1934,7 +1934,7 @@ async def _escalate_clinical_case(
         f"Preguntas:\n{preguntas_para_alma}\n\n"
         f"Responde este mensaje con el nombre del cliente y tu recomendación para que TEO se la transmita.",
     )
-    logger.info("Caso clínico #%s escalado a Alma para %s.", escalation_id, sender_phone)
+    logger.info("Caso clínico #%s escalado a Alma para %s.", escalation_id, memory.mask(sender_phone))
     return (
         "OK: caso escalado a Alma. Transmite al cliente, con tu propio tono cálido y acompañante (nunca frío "
         "ni evasivo), que ya consultaste su caso con la experta de I'AM y que en breve le compartes su "
@@ -1950,7 +1950,7 @@ async def _plant_business_seed(sender_phone: str, senal_detectada: str = None) -
             "persona pregunte directamente por el tema."
         )
     storage.upsert_customer(sender_phone, share_status="semilla_plantada")
-    logger.info("Semilla de negocio plantada para %s (señal: %s)", sender_phone, senal_detectada or "-")
+    logger.info("Semilla de negocio plantada para %s (señal: %s)", memory.mask(sender_phone), senal_detectada or "-")
     return f"OK: primera vez que se detecta la señal. Transmite este mensaje EXACTO (no lo cambies): \"{BUSINESS_SEED_MESSAGE}\""
 
 
@@ -1963,7 +1963,7 @@ def _begin_share_course(phone: str):
     codigo = _generate_referral_code(nombre)
     storage.upsert_customer(phone, share_status="day1", referral_code=codigo)
     storage.set_business_interest(phone, "lider")
-    logger.info("Curso 'Comparte tu Transformación' iniciado para %s (código %s)", phone, codigo)
+    logger.info("Curso 'Comparte tu Transformación' iniciado para %s (código %s)", memory.mask(phone), codigo)
     return SHARE_COURSE_DAYS[1].format(nombre=(nombre or "").split(" ")[0])
 
 
@@ -1979,7 +1979,7 @@ async def _start_share_course(sender_phone: str, confirmacion: bool = None) -> s
     codigo = _generate_referral_code(nombre)
     storage.upsert_customer(sender_phone, share_status="day1", referral_code=codigo)
     storage.set_business_interest(sender_phone, "lider")
-    logger.info("Curso 'Comparte tu Transformación' iniciado para %s (código %s)", sender_phone, codigo)
+    logger.info("Curso 'Comparte tu Transformación' iniciado para %s (código %s)", memory.mask(sender_phone), codigo)
     content = SHARE_COURSE_DAYS[1].format(nombre=nombre or "")
     return (
         f"OK: curso iniciado, día 1 de 5. Envía este contenido tal cual (puedes adaptar el saludo con el "
@@ -2002,7 +2002,7 @@ async def _advance_share_course(sender_phone: str, resumen_avance: str = None) -
 
     if next_day > 5:
         storage.upsert_customer(sender_phone, share_status="completado")
-        logger.info("Curso 'Comparte tu Transformación' completado por %s", sender_phone)
+        logger.info("Curso 'Comparte tu Transformación' completado por %s", memory.mask(sender_phone))
         return (
             "OK: la persona ya completó los 5 días del curso. Agradécele su compromiso y pregúntale si tiene "
             "dudas de lo que vio, sin repetir contenido ya enviado. Además, ofrécele proactivamente enseñarle "
@@ -2012,7 +2012,7 @@ async def _advance_share_course(sender_phone: str, resumen_avance: str = None) -
 
     storage.upsert_customer(sender_phone, share_status=f"day{next_day}")
     content = SHARE_COURSE_DAYS[next_day].format(nombre=nombre, codigo=codigo)
-    logger.info("Curso 'Comparte tu Transformación': %s avanza a día %d", sender_phone, next_day)
+    logger.info("Curso 'Comparte tu Transformación': %s avanza a día %d", memory.mask(sender_phone), next_day)
     return (
         f"OK: avanza al día {next_day} de 5. Envía este contenido tal cual (puedes adaptar el saludo): "
         f"\"{content}\""
@@ -2066,11 +2066,11 @@ async def _raw_send_image(http_client: httpx.AsyncClient, to: str, media_id: str
     try:
         response = await http_client.post(WHATSAPP_API_URL, headers=headers, json=payload)
         if response.status_code >= 400:
-            logger.error("Error al reenviar imagen a %s (%s): %s", to, response.status_code, response.text)
+            logger.error("Error al reenviar imagen a %s (%s): %s", memory.mask(to), response.status_code, response.text)
             return False
         return True
     except httpx.HTTPError:
-        logger.exception("Fallo de red al reenviar imagen a %s.", to)
+        logger.exception("Fallo de red al reenviar imagen a %s.", memory.mask(to))
         return False
 
 
@@ -2110,7 +2110,7 @@ async def _register_distributor_id(http_client, sender_phone: str, id_distribuid
     storage.request_distributor_discount(order["id"], distributor_id)
     await distributor_validation.notify_sales(http_client, storage.get_order(order["id"]))
     logger.info("ID de distribuidor %s registrado para %s (orden %s), enviado a validación.",
-                distributor_id, sender_phone, order["id"])
+                distributor_id, memory.mask(sender_phone), order["id"])
     turn = team_hours.turn_if_unavailable(sender_phone, "ventas", "validacion", order["id"])
     if turn:
         return (f"OK: ID registrado. El equipo de Ventas retoma {team_hours.resume_text('ventas')}: dile con calidez que "
@@ -2508,10 +2508,10 @@ async def _start_quote(sender_phone: str, producto: str = None, monto_producto: 
                 + ", ".join(f"{name} ${price:,}" for name, price in breakdown)
                 + f"), no {monto_producto}. Corrígeselo con amabilidad en este mensaje."
             )
-            logger.warning("Precio corregido en cotización de %s: %s -> %s", sender_phone, monto_producto, official_text)
+            logger.warning("Precio corregido en cotización de %s: %s -> %s", memory.mask(sender_phone), monto_producto, official_text)
         monto_producto = official_text
     order_id = storage.create_quote(sender_phone, product=producto, amount_expected=monto_producto)
-    logger.info("Cotización %s creada para %s (producto=%s, monto=%s)", order_id, sender_phone, producto, monto_producto)
+    logger.info("Cotización %s creada para %s (producto=%s, monto=%s)", order_id, memory.mask(sender_phone), producto, monto_producto)
     member = storage.get_verified_profile(sender_phone)
     public_value = distributor_validation.parse_money(monto_producto)
     if member and public_value and member.get("discount_scope") == "restringido" and member.get("empresario_id"):
@@ -2562,7 +2562,7 @@ async def _unlock_plan(http_client, phone: str, product: str = None) -> None:
         if access_control.on_payment_confirmed(phone, product):
             await _update_client(http_client, phone, access_control.CALIBRATION_TEXT, "pedido", _order_folio(phone))
     except Exception:
-        logger.exception("No se pudo desbloquear el plan de %s.", phone)
+        logger.exception("No se pudo desbloquear el plan de %s.", memory.mask(phone))
 
 
 async def _say_to_client(http_client, phone: str, text: str) -> None:
@@ -2610,7 +2610,7 @@ async def _start_prepaid_purchase(http_client, sender_phone: str, order_id: int,
             f"pago, cotizamos tu envío (se paga aparte).")
     if http_client is not None:
         await _say_to_client(http_client, sender_phone, text)
-    logger.info("Compra fuera de horario: orden %s de %s, productos %s.", order_id, sender_phone, amount)
+    logger.info("Compra fuera de horario: orden %s de %s, productos %s.", order_id, memory.mask(sender_phone), amount)
     return ("OK: compra fuera de horario: YA le envié el aviso de que el equipo descansa, el total de sus productos y "
             "los datos bancarios. NO repitas cifras ni datos bancarios y NO le pidas ubicación todavía (el envío se "
             "cotiza cuando confirmen su pago)."
@@ -2902,7 +2902,7 @@ async def _approve_quote(
         return f"No pude aprobar la cotización de {client_ref.label(order)} (puede que ya no esté pendiente)."
 
     logger.info(
-        "Cotización de %s APROBADA%s.", matched_phone,
+        "Cotización de %s APROBADA%s.", memory.mask(matched_phone),
         f" con precio final {precio_final}" if precio_final is not None else "",
     )
     await _notify_quote_resolution(http_client, order, approved_by,
@@ -2982,7 +2982,7 @@ async def _choose_shipping(sender_phone: str, opcion: str = None, _allow_repeat:
         (_products or 0) + (_shipping or 0) if not order.get("products_paid_at") and _products is not None else _shipping)
     logger.info(
         "Cliente %s eligió envío '%s' ($%s) para la orden %s.",
-        sender_phone, chosen["nombre"], chosen["precio"], order["id"],
+        memory.mask(sender_phone), chosen["nombre"], chosen["precio"], order["id"],
     )
     if http_client is not None:
         try:
@@ -3089,7 +3089,7 @@ async def _add_delivery_notes(sender_phone: str, notas: str = None) -> str:
     if not order:
         return "ERROR: no hay ninguna cotización o pedido en curso para este cliente."
     storage.set_delivery_notes(order["id"], notas)
-    logger.info("Notas de entrega guardadas para la orden %s de %s.", order["id"], sender_phone)
+    logger.info("Notas de entrega guardadas para la orden %s de %s.", order["id"], memory.mask(sender_phone))
     return "OK: referencia de envío guardada."
 
 
@@ -3252,7 +3252,7 @@ async def _authorize_order(
     team_hours.resolve(matched_phone, "control")
     if aprobado and order.get("prepaid") and not order.get("products_paid_at"):
         storage.mark_products_paid(order["id"], aprobado_por)
-        logger.info("Pago de PRODUCTOS (compra fuera de horario) de %s confirmado por %s.", matched_phone, aprobado_por)
+        logger.info("Pago de PRODUCTOS (compra fuera de horario) de %s confirmado por %s.", memory.mask(matched_phone), memory.mask(aprobado_por))
         customer = storage.get_customer(matched_phone) or {}
         saludo = f"{customer['name']}, " if customer.get("name") else ""
         status = await _update_client(
@@ -3267,7 +3267,7 @@ async def _authorize_order(
                 + client_window.staff_note(status))
     if not aprobado:
         storage.reject_order(matched_phone, motivo_rechazo)
-        logger.info("Pedido de %s RECHAZADO por control. Motivo: %s", matched_phone, motivo_rechazo or "-")
+        logger.info("Pedido de %s RECHAZADO por control. Motivo: %s", memory.mask(matched_phone), motivo_rechazo or "-")
         if is_enrollment:
             await send_whatsapp_message(
                 http_client, matched_phone,
@@ -3289,11 +3289,11 @@ async def _authorize_order(
         return f"No pude autorizar el pedido de {matched_phone} (verifica que exista un pedido en curso)."
 
     if is_enrollment:
-        logger.info("Pago de INSCRIPCIÓN de %s autorizado por control (%s).", matched_phone, aprobado_por or "-")
+        logger.info("Pago de INSCRIPCIÓN de %s autorizado por control (%s).", memory.mask(matched_phone), memory.mask(aprobado_por) if aprobado_por else "-")
         return await enrollment_flow.on_payment_approved(http_client, updated_order, aprobado_por)
 
     final_estimate = updated_order.get("delivery_estimate") or "en un plazo por confirmar"
-    logger.info("Pedido de %s AUTORIZADO por control. Entrega estimada: %s", matched_phone, final_estimate)
+    logger.info("Pedido de %s AUTORIZADO por control. Entrega estimada: %s", memory.mask(matched_phone), final_estimate)
     await _forward_order_to_logistics(http_client, updated_order)
     await _notify_ceo_of_purchase(http_client, updated_order)
     try:
@@ -4203,7 +4203,7 @@ async def _handle_staff_message(
                 "No pude armar la explicación del producto en este momento. Inténtalo de nuevo, por favor.")
         await send_whatsapp_message(http_client, sender_phone, result)
     except Exception:
-        logger.exception("Error al procesar mensaje de staff de %s.", sender_phone)
+        logger.exception("Error al procesar mensaje de staff de %s.", memory.mask(sender_phone))
         await send_whatsapp_message(http_client, sender_phone, "Hubo un error procesando tu instrucción, intenta de nuevo.")
 
 
@@ -4348,7 +4348,7 @@ async def _handle_belen_message(http_client: httpx.AsyncClient, sender_phone: st
             }.items()},
         )
     except Exception:
-        logger.exception("Error en el coaching de ventas de %s.", sender_phone)
+        logger.exception("Error en el coaching de ventas de %s.", memory.mask(sender_phone))
         reply = "Tuve un problema técnico procesando tu mensaje, ¿me lo mandas de nuevo en un momento?"
     await send_whatsapp_message(http_client, sender_phone, reply)
 
@@ -4375,7 +4375,7 @@ async def _confirm_enrollment(
     if not enrollment:
         return f"No encontré una inscripción enviada para el teléfono {telefono_aspirante}. Verifica el número."
 
-    logger.info("Inscripción de %s CONFIRMADA. Se refleja en: %s", matched_phone, tiempo_reflejo)
+    logger.info("Inscripción de %s CONFIRMADA. Se refleja en: %s", memory.mask(matched_phone), tiempo_reflejo)
     customer = storage.get_customer(matched_phone)
     name = (customer.get("name") if customer else None) or enrollment.get("full_name")
     saludo = f"{name}, " if name else ""
@@ -4453,7 +4453,7 @@ async def _respond_clinical_case(
     # La plantilla solo dice "caso #N": el contenido de salud nunca va en ella, llega cuando el cliente responde.
     status = await _update_client(http_client, matched_phone, customer_message, "caso", f"#{escalation['id']}",
                                   remember=False)
-    logger.info("Caso clínico #%s respondido por Alma (%s) para %s.", escalation["id"], status, matched_phone)
+    logger.info("Caso clínico #%s respondido por Alma (%s) para %s.", escalation["id"], status, memory.mask(matched_phone))
     if status == "en_espera":
         return (f"Listo, guardé tu respuesta para {client_ref.label(matched_phone)}."
                 + client_window.staff_note(status))
@@ -4482,7 +4482,7 @@ async def _update_inventory(
         return "La cantidad debe ser un número entero."
 
     storage.upsert_stock(producto, qty, updated_by=updated_by)
-    logger.info("Inventario actualizado por %s: %s -> %s unidades", updated_by, producto, qty)
+    logger.info("Inventario actualizado por %s: %s -> %s unidades", memory.mask(updated_by), producto, qty)
     await _broadcast_inventory_update(http_client)
     return f"OK: inventario de '{producto}' actualizado a {qty} unidades. Ya avisé a la CEO y Contraloría."
 
@@ -4551,7 +4551,7 @@ async def _register_habit(
         return f"La URL del video no parece válida ('{url_video}'). Mándala completa, empezando con https://"
 
     habit_id = storage.create_habit(nombre, descripcion, url_video, created_by)
-    logger.info("Hábito #%s '%s' registrado por %s.", habit_id, nombre, created_by)
+    logger.info("Hábito #%s '%s' registrado por %s.", habit_id, nombre, memory.mask(created_by))
 
     if enviar_ahora:
         today_str = datetime.now(TIMEZONE).date().isoformat()
@@ -4587,7 +4587,7 @@ async def _register_campaign_content(
     if url and not re.fullmatch(r"https?://\S+", url):
         return f"La URL no parece válida ('{url}'). Mándala completa, empezando con https://"
     content_id = storage.create_campaign_content(tipo, titulo, descripcion, url, created_by)
-    logger.info("Contenido de seguimiento #%s (%s) '%s' registrado por %s.", content_id, tipo, titulo, created_by)
+    logger.info("Contenido de seguimiento #%s (%s) '%s' registrado por %s.", content_id, tipo, titulo, memory.mask(created_by))
     destino = "los prospectos en seguimiento (martes y viernes)" if tipo == "promocion" else "los interesados en el negocio (jueves)"
     return f"OK: {tipo.replace('_', ' ')} #{content_id} '{titulo}' registrado. Entra a la rotación de {destino}."
 
@@ -4843,7 +4843,7 @@ async def _save_weekly_plan(
     dias_str = ", ".join(plans.DAY_NAMES[d] for d in sorted(rest_days)) or "ninguno adicional (solo domingo)"
     logger.info(
         "Plan guardado (tool call) para %s: suplemento %02d:%02d con %s, entrenamiento %02d:%02d (%s), descanso extra: %s",
-        sender_phone, sup_hour, sup_minute, comida_asociada, ent_hour, ent_minute, routine_label, dias_str,
+        memory.mask(sender_phone), sup_hour, sup_minute, comida_asociada, ent_hour, ent_minute, routine_label, dias_str,
     )
     training_days = [(plans.DAY_NAMES[day], day) for day in range(6) if day not in rest_days]
     # Los recordatorios quedan guardados, pero solo se activan con compra confirmada y el sí del
@@ -5167,14 +5167,14 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         # Cliente que vuelve a escribir: recibe primero los avisos que quedaron guardados sin ventana de 24 h.
         await client_window.deliver_pending(http_client, sender_phone)
     except Exception:
-        logger.exception("Error entregando pendientes a %s.", sender_phone)
+        logger.exception("Error entregando pendientes a %s.", memory.mask(sender_phone))
     if followup_reply:  # cliente inactivo que contesta al seguimiento (ya con ventana abierta)
         await voice_notes.request(http_client, sender_phone, voice_notes.Ocasion.SEGUIMIENTO_CLIENTE_INACTIVO)
     if is_staff_number:
         try:
             await team_hours.on_staff_inbound(http_client, sender_phone)
         except Exception:
-            logger.exception("Error entregando avisos retenidos a %s.", sender_phone)
+            logger.exception("Error entregando avisos retenidos a %s.", memory.mask(sender_phone))
 
     if is_staff_number and _memory_target(sender_phone) == "equipo":
         memory.staff_add(sender_phone, "user", message.get("text", {}).get("body", "").strip()
@@ -5200,7 +5200,7 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
             if step_reminder:
                 _STEP_REMINDER.set((sender_phone, step_reminder))
         except Exception:
-            logger.exception("No se pudo enviar la guía de funciones/pruebas a %s.", sender_phone)
+            logger.exception("No se pudo enviar la guía de funciones/pruebas a %s.", memory.mask(sender_phone))
 
     if is_staff_number and message.get("type") == "text":
         toggle_text = message.get("text", {}).get("body", "").strip().lower()
@@ -5423,7 +5423,7 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
         return
 
     if message.get("type") != "text":
-        logger.info("Mensaje no soportado (%s) de %s.", message.get("type"), sender_phone)
+        logger.info("Mensaje no soportado (%s) de %s.", message.get("type"), memory.mask(sender_phone))
         await send_whatsapp_message(
             http_client,
             sender_phone,
@@ -5477,7 +5477,7 @@ async def _passes_access_filter(http_client, sender_phone: str, text: str, refer
     try:
         decision = access_control.check(sender_phone, text, referral)
     except Exception:
-        logger.exception("Error en el control de acceso de %s; se deja pasar.", sender_phone)
+        logger.exception("Error en el control de acceso de %s; se deja pasar.", memory.mask(sender_phone))
         return True
     if decision["allow"]:
         return True
@@ -5498,7 +5498,7 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
     try:
         await _expire_stale_quotes(http_client, sender_phone)
     except Exception:
-        logger.exception("No se pudieron revisar las cotizaciones vencidas de %s.", sender_phone)
+        logger.exception("No se pudieron revisar las cotizaciones vencidas de %s.", memory.mask(sender_phone))
     stage_note = _customer_stage_note(sender_phone)
     if stage_note:
         messages.append({"role": "system", "content": stage_note})
@@ -5681,7 +5681,7 @@ async def _run_tool_and_get_final_reply(
             try:
                 tool_result = await _dispatch_tool_call(http_client, sender_phone, tool_call)
             except Exception:
-                logger.exception("La función '%s' falló para %s.", tool_call.function.name, sender_phone)
+                logger.exception("La función '%s' falló para %s.", tool_call.function.name, memory.mask(sender_phone))
                 tool_result = (
                     "ERROR: la función falló internamente. Continúa la conversación sin ella y no digas que se hizo."
                 )
@@ -5738,8 +5738,41 @@ def _scrubs_for(to) -> bool:
     return bool(to) and _normalize_phone(to) in STAFF_PHONE_NUMBERS and not storage.is_distributor_mode(to)
 
 
+# Respaldo si client_ref.scrub falla: 10+ dígitos seguidos (con o sin +, espacios o guiones) quedan en …1234.
+_PHONE_FALLBACK = re.compile(r"\+?\d(?:[ \-]?\d){9,}")
+
+
+def _mask_phones_fallback(text: str) -> str:
+    return _PHONE_FALLBACK.sub(lambda m: "…" + re.sub(r"\D", "", m.group(0))[-4:], str(text))
+
+
+def _safe_scrub(text):
+    """client_ref.scrub con respaldo: si falla, nunca sale el texto crudo al equipo; se enmascaran los teléfonos."""
+    try:
+        return client_ref.scrub(text)
+    except Exception:
+        logger.warning("scrub falló, se usó respaldo")
+        return _mask_phones_fallback(text)
+
+
 def _for_recipient(to: str, text: str) -> str:
-    return client_ref.scrub(text) if text and _scrubs_for(to) else text
+    return _safe_scrub(text) if text and _scrubs_for(to) else text
+
+
+def _scrub_fields(data: dict, scrub) -> dict:
+    kind = data.get("type")
+    if kind == "text" and data.get("text", {}).get("body"):
+        data["text"]["body"] = scrub(data["text"]["body"])
+    elif kind in ("image", "document") and (data.get(kind) or {}).get("caption"):
+        data[kind]["caption"] = scrub(data[kind]["caption"])
+    elif kind == "interactive" and ((data.get("interactive") or {}).get("body") or {}).get("text"):
+        data["interactive"]["body"]["text"] = scrub(data["interactive"]["body"]["text"])
+    elif kind == "template":
+        for comp in (data.get("template") or {}).get("components") or []:
+            for param in comp.get("parameters") or []:
+                if param.get("type") == "text" and param.get("text"):
+                    param["text"] = scrub(str(param["text"]))
+    return data
 
 
 def _scrub_payload(payload):
@@ -5748,23 +5781,14 @@ def _scrub_payload(payload):
     try:
         if not isinstance(payload, dict) or not _scrubs_for(re.sub(r"\D", "", str(payload.get("to") or ""))):
             return payload
-        data = json.loads(json.dumps(payload))
-        kind = data.get("type")
-        if kind == "text" and data.get("text", {}).get("body"):
-            data["text"]["body"] = client_ref.scrub(data["text"]["body"])
-        elif kind in ("image", "document") and (data.get(kind) or {}).get("caption"):
-            data[kind]["caption"] = client_ref.scrub(data[kind]["caption"])
-        elif kind == "interactive" and ((data.get("interactive") or {}).get("body") or {}).get("text"):
-            data["interactive"]["body"]["text"] = client_ref.scrub(data["interactive"]["body"]["text"])
-        elif kind == "template":
-            for comp in (data.get("template") or {}).get("components") or []:
-                for param in comp.get("parameters") or []:
-                    if param.get("type") == "text" and param.get("text"):
-                        param["text"] = client_ref.scrub(str(param["text"]))
-        return data
+        return _scrub_fields(json.loads(json.dumps(payload)), _safe_scrub)
     except Exception:
-        logger.exception("No se pudo limpiar un mensaje saliente al equipo.")
-        return payload
+        logger.warning("scrub falló, se usó respaldo")
+        try:  # respaldo con regex sobre los mismos campos; "to" no se toca
+            return _scrub_fields(json.loads(json.dumps(payload)), _mask_phones_fallback)
+        except Exception:
+            logger.error("No se pudo limpiar un mensaje saliente al equipo (estructura inesperada).")
+            return payload
 
 
 async def send_whatsapp_message(http_client: httpx.AsyncClient, to: str, text: str) -> None:
@@ -6149,7 +6173,7 @@ async def _present_recommendation(
                     http_client, sender_phone, image_bytes, "recomendacion.png", "image/png", f"{title} — I'AM"
                 )
             except Exception:
-                logger.exception("No se pudo generar la imagen de la recomendación para %s.", sender_phone)
+                logger.exception("No se pudo generar la imagen de la recomendación para %s.", memory.mask(sender_phone))
                 sent = False
             image_result = (
                 f"OK: imagen oficial de '{title}' enviada al cliente." if sent
@@ -6199,7 +6223,7 @@ async def _confirm_product_received(sender_phone: str) -> str:
             "ERROR: no encuentro un pedido confirmado a su nombre. Pregúntale con amabilidad si compró por otro "
             "medio o con otro número, sin acusarlo de nada."
         )
-    logger.info("Entrega confirmada por el cliente %s (orden %s).", sender_phone, order["id"])
+    logger.info("Entrega confirmada por el cliente %s (orden %s).", memory.mask(sender_phone), order["id"])
     return (
         "OK: entrega registrada. Onboarding: felicítalo y motívalo de forma muy personal (usa su nombre y lo "
         "que te contó de su malestar), recuérdale que lo vas a acompañar en cada paso de su transformación, y "
@@ -6406,7 +6430,7 @@ async def _raw_send_document(
         sent = await http_client.post(WHATSAPP_API_URL, headers={**headers, "Content-Type": "application/json"},
                                       json=payload)
         if sent.status_code >= 400:
-            logger.error("Error al enviar el documento %s a %s (%s): %s", filename, to, sent.status_code, sent.text)
+            logger.error("Error al enviar el documento %s a %s (%s): %s", filename, memory.mask(to), sent.status_code, sent.text)
             return False
     except httpx.HTTPError:
         logger.exception("Fallo de red al enviar el documento %s.", filename)
@@ -6430,10 +6454,10 @@ async def _raw_send_template(http_client: httpx.AsyncClient, to: str, template_n
     try:
         response = await http_client.post(WHATSAPP_API_URL, headers=headers, json=payload)
     except httpx.HTTPError:
-        logger.exception("Fallo de red enviando la plantilla %s a %s.", template_name, to)
+        logger.exception("Fallo de red enviando la plantilla %s a %s.", template_name, memory.mask(to))
         return False
     if response.status_code >= 400:
-        logger.error("Plantilla %s rechazada para %s (%s): %s", template_name, to, response.status_code, response.text)
+        logger.error("Plantilla %s rechazada para %s (%s): %s", template_name, memory.mask(to), response.status_code, response.text)
         return False
     return True
 
@@ -6477,7 +6501,7 @@ async def _handle_exercise_video(http_client: httpx.AsyncClient, sender_phone: s
     if not media_id:
         return
 
-    logger.info("Video de técnica recibido de %s (media id %s).", sender_phone, media_id)
+    logger.info("Video de técnica recibido de %s (media id %s).", memory.mask(sender_phone), media_id)
     storage.log_message(sender_phone, "user", "[video de técnica de ejercicio]")
 
     try:
@@ -6494,20 +6518,20 @@ async def _handle_exercise_video(http_client: httpx.AsyncClient, sender_phone: s
 
         feedback = await vision.analyze_exercise_video(http_client, video_bytes, mime_type, context)
     except Exception:
-        logger.exception("Error al analizar el video de técnica de %s.", sender_phone)
+        logger.exception("Error al analizar el video de técnica de %s.", memory.mask(sender_phone))
         feedback = (
             "No pude analizar tu video en este momento. Intenta de nuevo en unos minutos, o si prefieres, "
             "un asesor humano puede revisarlo directamente."
         )
 
-    logger.info("Feedback de técnica para %s: %s", sender_phone, feedback)
+    logger.info("Feedback de técnica para %s (%d car.).", memory.mask(sender_phone), len(str(feedback or "")))
     storage.log_message(sender_phone, "assistant", feedback)
     await send_whatsapp_message(http_client, sender_phone, feedback)
 
 
 async def _handle_bottle_photo(http_client: httpx.AsyncClient, sender_phone: str) -> None:
     """Reconoce la foto de evidencia del frasco (sin análisis de IA) y registra el check-in de dosis."""
-    logger.info("Foto de frasco recibida de %s.", sender_phone)
+    logger.info("Foto de frasco recibida de %s.", memory.mask(sender_phone))
     storage.log_message(sender_phone, "user", "[foto de frasco/evidencia]")
 
     today_str = datetime.now(TIMEZONE).date().isoformat()
@@ -6536,6 +6560,6 @@ async def _handle_pause_command(http_client: httpx.AsyncClient, sender_phone: st
     else:
         reply = "Listo, reactivé tus mensajes automáticos."
 
-    logger.info("%s procesó %s para %s.", "PAUSA" if paused else "REANUDAR", command.upper(), sender_phone)
+    logger.info("%s procesó %s para %s.", "PAUSA" if paused else "REANUDAR", command.upper(), memory.mask(sender_phone))
     storage.log_message(sender_phone, "assistant", reply)
     await send_whatsapp_message(http_client, sender_phone, reply)

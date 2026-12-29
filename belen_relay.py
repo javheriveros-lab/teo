@@ -15,6 +15,7 @@ import unicodedata
 
 import client_ref
 import storage
+from channel_config import mask_phone
 
 logger = logging.getLogger("teo.belen")
 
@@ -203,7 +204,7 @@ async def _deliver_remission(http_client, remission_id: int, phone: str, order: 
                            + (f" · Producto: {product}" if product else "") + (f" · Pedido #{order_id}" if order else "")
                            + " · ⏳ El cliente aún no la recibe (no ha escrito en 24 h); se le entrega en cuanto responda.")
         await _cfg["send_image_ok"](http_client, _cfg["control_phone"], remission["media_id"], control_caption)
-        logger.info("Remisión %s en espera para %s; copia enviada a Control.", remission_id, phone)
+        logger.info("Remisión %s en espera para %s; copia enviada a Control.", remission_id, mask_phone(phone))
         await _cfg["send_text"](http_client, belen,
                                 f"⏳ Remisión de {_label(phone)} guardada: el cliente no ha escrito en las últimas 24 h, "
                                 f"así que WhatsApp no deja mandársela ahora. Se la entrego en cuanto responda. "
@@ -221,7 +222,7 @@ async def _deliver_remission(http_client, remission_id: int, phone: str, order: 
                        + (f" · Producto: {product}" if product else "") + (f" · Pedido #{order['id']}" if order else ""))
     await _cfg["send_image_ok"](http_client, _cfg["control_phone"], remission["media_id"], control_caption)
     storage.mark_remission_sent(remission_id, phone, (order or {}).get("id"))
-    logger.info("Remisión %s enviada a %s y a Control.", remission_id, phone)
+    logger.info("Remisión %s enviada a %s y a Control.", remission_id, mask_phone(phone))
     await _cfg["send_text"](http_client, belen, f"✅ Remisión enviada a {_label(phone)} y a Araceli.")
     return "ok"
 
@@ -236,7 +237,7 @@ async def on_remission_delivered(http_client, phone: str, info: dict) -> None:
     storage.mark_remission_sent(info["remission_id"], phone, info.get("order_id"))
     _cfg["log_image"](phone, info.get("media_id"), info.get("caption"))
     remission = storage.get_remission(info["remission_id"]) or {}
-    logger.info("Remisión %s entregada a %s (estaba en espera).", info["remission_id"], phone)
+    logger.info("Remisión %s entregada a %s (estaba en espera).", info["remission_id"], mask_phone(phone))
     if remission.get("sent_by"):
         await _cfg["send_text"](http_client, remission["sent_by"],
                                 f"✅ La remisión de {_label(phone)} que estaba en espera ya le llegó al cliente.")
@@ -282,7 +283,7 @@ async def open_request(http_client, phone: str, text: str, topic: str, notify_cl
     await _cfg["send_text"](http_client, _cfg["sales_phone"],
                             f"{cfg['icon']} {cfg['title']} #{request_id}\nDistribuidor: {_label(phone)}\n"
                             f"Preguntó: «{text.strip()}»{extra}\n\n{shortcut} y se lo reenvío tal cual.")
-    logger.info("%s %s de %s enviada a Belén.", cfg["title"], request_id, phone)
+    logger.info("%s %s de %s enviada a Belén.", cfg["title"], request_id, mask_phone(phone))
     return request_id, False
 
 

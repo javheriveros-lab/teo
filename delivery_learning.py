@@ -21,6 +21,7 @@ import unicodedata
 import foreign_shipping
 import client_ref
 import storage
+from channel_config import mask_phone
 
 logger = logging.getLogger("teo.envios")
 
@@ -115,7 +116,7 @@ async def notify_team(http_client, order_id: int, kind: str, key: str, text: str
         if exclude and re.sub(r"\D", "", exclude)[-10:] == re.sub(r"\D", "", phone)[-10:]:
             continue
         if not storage.claim_staff_notice(order_id, kind, key, phone):
-            logger.info("Aviso %s/%s del pedido %s a %s ya enviado; no se repite.", kind, key, order_id, phone)
+            logger.info("Aviso %s/%s del pedido %s a %s ya enviado; no se repite.", kind, key, order_id, mask_phone(phone))
             continue
         await _send(http_client, phone, text)
         sent += 1

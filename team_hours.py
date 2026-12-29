@@ -20,6 +20,7 @@ import unicodedata
 from datetime import datetime, timedelta
 
 import storage
+from channel_config import mask_phone
 from scheduler import TIMEZONE
 
 logger = logging.getLogger("teo.horario")
@@ -169,7 +170,7 @@ def resume_text(area: str) -> str:
 def take_turn(client_phone: str, area: str, kind: str, ref_id: int = None) -> int:
     ticket_id = storage.open_wait_ticket(client_phone, area, kind, ref_id, _iso(now()))
     position = storage.wait_position(ticket_id)
-    logger.info("Turno #%s en %s para %s (%s).", position, area, client_phone, kind)
+    logger.info("Turno #%s en %s para %s (%s).", position, area, mask_phone(client_phone), kind)
     return position
 
 
@@ -220,7 +221,7 @@ def hold(to: str, kind: str, payload: dict) -> None:
         data["_b64"] = True
     storage.hold_message(to, kind, json.dumps(data, ensure_ascii=False), _iso(now()))
     reason = "fuera de horario o en comida" if not is_available(to) else "sin mensaje suyo en 24 h; se le pedirá responder"
-    logger.info("Aviso %s para %s retenido (%s).", kind, to, reason)
+    logger.info("Aviso %s para %s retenido (%s).", kind, mask_phone(to), reason)
 
 
 def _decode(row: dict) -> dict:
@@ -259,7 +260,7 @@ async def flush(http, phone: str, reason: str) -> int:
                                                      "params": [_name(phone) or "equipo", str(len(held))]})
                 _last_ping[_last10(phone)] = now()
                 logger.info("%s tiene %s aviso(s) retenidos; se le pidió responder (fuera de la ventana de 24 h).",
-                            phone, len(held))
+                            mask_phone(phone), len(held))
             storage.set_held_status([m["id"] for m in held], "esperando_respuesta")
         return 0
     if not is_available(phone):
@@ -274,9 +275,9 @@ async def flush(http, phone: str, reason: str) -> int:
             await send(http, phone, row["kind"], _decode(row))
             delivered.append(row["id"])
         except Exception:
-            logger.exception("No se pudo entregar el aviso retenido %s a %s.", row["id"], phone)
+            logger.exception("No se pudo entregar el aviso retenido %s a %s.", row["id"], mask_phone(phone))
     storage.set_held_status(delivered, "entregado", _iso(now()))
-    logger.info("Entregados %s aviso(s) retenidos a %s (%s).", len(delivered), phone, reason)
+    logger.info("Entregados %s aviso(s) retenidos a %s (%s).", len(delivered), mask_phone(phone), reason)
     return len(delivered)
 
 
@@ -296,7 +297,7 @@ def start_lunch(phone: str) -> str:
     start = now()
     ends = start + timedelta(minutes=LUNCH_MINUTES)
     storage.start_break(phone, _iso(start), _iso(ends))
-    logger.info("Modo Comida activado por %s hasta %s.", phone, ends.strftime("%H:%M"))
+    logger.info("Modo Comida activado por %s hasta %s.", mask_phone(phone), ends.strftime("%H:%M"))
     name = _name(phone)
     return (f"¡Buen provecho{', ' + name if name else ''}! 🍽️ Pauso tus avisos durante 1 hora y media, hasta las "
             f"{ends.strftime('%H:%M')}, y te guardo todo en orden. Si regresas antes, escríbeme \"ya regresé\".")

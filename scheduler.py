@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 import storage
+from channel_config import mask_phone
 from plans import DAILY_TIPS, MICRO_METAS, REST_LABEL
 
 logger = logging.getLogger("teo.scheduler")
@@ -52,12 +53,12 @@ async def _send(http_client: httpx.AsyncClient, api_url: str, token: str, payloa
         response = await http_client.post(api_url, headers=headers, json=payload)
         if response.status_code >= 400:
             logger.error(
-                "No se pudo enviar '%s' a %s (%s): %s", kind, phone, response.status_code, response.text
+                "No se pudo enviar '%s' a %s (%s): %s", kind, mask_phone(phone), response.status_code, response.text
             )
             return False
         return True
     except httpx.HTTPError:
-        logger.exception("Fallo de red enviando '%s' a %s.", kind, phone)
+        logger.exception("Fallo de red enviando '%s' a %s.", kind, mask_phone(phone))
         return False
 
 
@@ -133,7 +134,7 @@ async def run_reminder_loop(http_client: httpx.AsyncClient, api_url: str, token:
 
                 if sent:
                     storage.mark_reminder_sent(reminder["id"], today_str)
-                    logger.info("'%s' enviado a %s.", kind, phone)
+                    logger.info("'%s' enviado a %s.", kind, mask_phone(phone))
         except Exception:
             logger.exception("Error inesperado en el ciclo del scheduler de recordatorios.")
 

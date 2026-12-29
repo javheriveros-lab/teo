@@ -275,10 +275,10 @@ async def _post(http, payload: dict):
     try:
         response = await http.post(_cfg["api_url"], headers=headers, json=payload)
     except httpx.HTTPError:
-        logger.exception("Fallo de red enviando a %s.", payload.get("to"))
+        logger.exception("Fallo de red enviando a %s.", memory.mask(payload.get("to")))
         return None
     if response.status_code >= 400:
-        logger.error("WhatsApp rechazó el envío a %s (%s): %s", payload.get("to"), response.status_code,
+        logger.error("WhatsApp rechazó el envío a %s (%s): %s", memory.mask(payload.get("to")), response.status_code,
                      getattr(response, "text", ""))
         return None
     try:
@@ -312,7 +312,7 @@ async def send_ping(http, enrollment: dict) -> bool:
             storage.mark_privacy_notice(enrollment["id"])
     storage.set_enrollment_ping(enrollment["id"], message_id)
     if message_id:
-        logger.info("Ping de alta enviado a %s (alta %s, msg %s).", to, enrollment["id"], message_id)
+        logger.info("Ping de alta enviado a %s (alta %s, msg %s).", memory.mask(to), enrollment["id"], message_id)
         return True
     await _notify_ping_failure(http, storage.get_enrollment(enrollment["id"]), "WhatsApp no aceptó el envío")
     return False
@@ -321,7 +321,7 @@ async def send_ping(http, enrollment: dict) -> bool:
 async def _notify_ping_failure(http, enrollment: dict, reason: str) -> None:
     if not storage.mark_ping_failure_notified(enrollment["id"]):
         return
-    logger.warning("No se pudo contactar al invitado %s (alta %s): %s", enrollment["phone"], enrollment["id"], reason)
+    logger.warning("No se pudo contactar al invitado %s (alta %s): %s", memory.mask(enrollment["phone"]), enrollment["id"], reason)
     if enrollment.get("sponsor_phone"):
         await _say(
             http, enrollment["sponsor_phone"],
@@ -380,7 +380,7 @@ async def start_sponsored(http, sender_phone: str, id_empresario: str = None, no
                                                    sponsor_name=sponsor_name)
     storage.create_enrollment_payment_order(sender_phone, enrollment_id, _product_label(),
                                             _money(_offer()["fee"]))
-    logger.info("Alta patrocinada %s iniciada por %s (ID %s).", enrollment_id, sender_phone, sponsor_id)
+    logger.info("Alta patrocinada %s iniciada por %s (ID %s).", enrollment_id, memory.mask(sender_phone), sponsor_id)
     # El texto de pago lo manda el sistema tal cual (el modelo omitía líneas de los datos bancarios).
     await _say_sequence(http, sender_phone, payment_messages(sponsored=True))
     result = ("OK: inscripción iniciada y YA le envié A ESTE CLIENTE (quien patrocina y paga), en mensajes cortos y en "
@@ -451,7 +451,7 @@ async def start_direct(http, sender_phone: str, nombre_completo: str = None, tie
                           "sponsor_phone": leader.get("phone")}
     storage.set_enrollment_stage(enrollment_id, "pago_pendiente", address=address, **sponsor_fields)
     storage.create_enrollment_payment_order(sender_phone, enrollment_id, _product_label(), _money(_offer()["fee"]))
-    logger.info("Alta directa %s iniciada por %s.", enrollment_id, sender_phone)
+    logger.info("Alta directa %s iniciada por %s.", enrollment_id, memory.mask(sender_phone))
     await _say_sequence(http, sender_phone, payment_messages(sponsored=False))
     missing = [x for x, ok in (("su nombre completo", name), (ADDRESS_REQUEST, address)) if not ok]
     return ("OK: inscripción iniciada y YA le envié, en mensajes cortos y en orden, los beneficios, el precio, los "
@@ -679,7 +679,7 @@ async def review(http, telefono_aspirante: str = None, accion: str = None, motiv
         await _say(http, phone, course)
     if enrollment.get("sponsor_phone"):
         await _say(http, enrollment["sponsor_phone"], sponsor_activated_text(name))
-    logger.info("Alta %s ACTIVADA por %s (ID %s, %s%%).", enrollment["id"], reviewer_phone, new_id, pct)
+    logger.info("Alta %s ACTIVADA por %s (ID %s, %s%%).", enrollment["id"], memory.mask(reviewer_phone), new_id, pct)
     leader = storage.get_profile_by_empresario_id(sponsor_id) if sponsor_id else None
     commission_note = ""
     if sponsor_id and (not leader or leader.get("commission_pct") is None):

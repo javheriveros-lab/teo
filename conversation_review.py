@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import client_ref
 import storage
+from channel_config import mask_phone
 
 logger = logging.getLogger("teo.revision")
 
@@ -310,11 +311,11 @@ async def edit_message(http_client, editor_phone: str, telefono: str = None, nue
     try:
         _replace_history(phone, original, new_text)
     except Exception:
-        logger.exception("No se pudo corregir la memoria de la conversación de %s.", phone)
+        logger.exception("No se pudo corregir la memoria de la conversación de %s.", mask_phone(phone))
     storage.log_message_edit(conversation_id=target["id"], phone=phone, editor_phone=editor_phone,
                              editor_name=editor, original_text=original, edited_text=new_text,
                              delivery_status="enviado", part_count=len(messages))
-    logger.info("Mensaje #%s de %s editado por %s (%s parte(s)).", target["id"], phone, editor, len(messages))
+    logger.info("Mensaje #%s de %s editado por %s (%s parte(s)).", target["id"], mask_phone(phone), editor, len(messages))
     parts_note = f" en {len(messages)} partes" if len(messages) > 1 else ""
     return (f"✅ Listo, {_display(editor)}: corregí el mensaje #{target['id']} para {_contact_name(phone)} "
             f"y ya le envié la versión corregida completa{parts_note} (WhatsApp no deja editar el mensaje original en "

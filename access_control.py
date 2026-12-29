@@ -18,6 +18,7 @@ import re
 import unicodedata
 
 import storage
+from channel_config import mask_phone
 
 logger = logging.getLogger("teo.acceso")
 
@@ -96,6 +97,17 @@ def _is_distributor(phone: str) -> bool:
     return bool(customer.get("empresario_id") or customer.get("member_since"))
 
 
+def _describe_updates(updates: dict) -> str:
+    """Para logs: solo las claves que cambiaron. De campana_ref (texto del mensaje o anuncio) solo su largo."""
+    parts = []
+    for key in sorted(updates):
+        if key == "campana_ref":
+            parts.append(f"campana_ref({len(str(updates[key] or ''))} car.)")
+        else:
+            parts.append(key)
+    return ", ".join(parts)
+
+
 def refresh(phone: str, text: str = "", referral: dict = None) -> dict:
     """Actualiza origen, verificación y estatus de compra del contacto y devuelve su estado."""
     state = storage.get_access_state(phone)
@@ -116,7 +128,7 @@ def refresh(phone: str, text: str = "", referral: dict = None) -> dict:
         updates.update(estatus_compra="pagado", plan_desbloqueado=True)
     if updates:
         storage.update_access(phone, **updates)
-        logger.info("Acceso de %s actualizado: %s", phone, updates)
+        logger.info("Acceso de %s actualizado: %s", mask_phone(phone), _describe_updates(updates))
         state = storage.get_access_state(phone)
     return state
 
@@ -132,7 +144,7 @@ def check(phone: str, text: str, referral: dict = None) -> dict:
         return {"allow": True, "reply": None, "reason": "pagado"}
     in_process = storage.has_purchase_relationship(phone)
     if state["origen"] == "organico" and not in_process:
-        logger.info("Contacto orgánico sin acceso: %s (respuesta fija, 0 tokens).", phone)
+        logger.info("Contacto orgánico sin acceso: %s (respuesta fija, 0 tokens).", mask_phone(phone))
         return {"allow": False, "reply": ORGANIC_BLOCK_TEXT, "reason": "organico"}
     # Campaña, distribuidor sin validar o cliente en proceso de compra: tope de orientación.
     if storage.get_active_order(phone):
@@ -144,7 +156,7 @@ def check(phone: str, text: str, referral: dict = None) -> dict:
     if state.get("tope_alcanzado") or state.get("mensajes_orientacion", 0) >= MAX_MENSAJES_ORIENTACION:
         if not state.get("tope_alcanzado"):
             storage.update_access(phone, tope_alcanzado=True)
-        logger.info("Tope de orientación alcanzado por %s (respuesta fija, 0 tokens).", phone)
+        logger.info("Tope de orientación alcanzado por %s (respuesta fija, 0 tokens).", mask_phone(phone))
         return {"allow": False, "reply": CAP_TEXT, "reason": "tope"}
     count = storage.increment_orientation(phone)
     if count >= MAX_MENSAJES_ORIENTACION:
@@ -168,7 +180,7 @@ def on_payment_confirmed(phone: str, product: str = None) -> bool:
     storage.update_access(phone, estatus_compra="pagado", plan_desbloqueado=True, tope_alcanzado=False)
     if product:
         storage.merge_plan_data(phone, {"combo_adquirido": product})
-    logger.info("Plan desbloqueado para %s (%s).", phone, product or "producto")
+    logger.info("Plan desbloqueado para %s (%s).", mask_phone(phone), product or "producto")
     return first_time
 
 

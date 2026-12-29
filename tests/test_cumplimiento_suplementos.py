@@ -64,7 +64,7 @@ CUMPLE = (
     "¿Tienes alguna alergia, tomas medicamentos o tienes presión alta? Lo pregunto antes de sugerirte un combo.",
     "El estreñimiento suele mejorar con más agua, fibra y caminar. Si dura más de dos semanas, ve con tu médico.",
     "Colon Light contiene hoja sen, planta de efecto laxante: no la uses de forma prolongada.",
-    "Tu Biological Code cuesta $1,982 MXN. ¿Te cotizo el envío?",
+    "Tu Biological Code cuesta $1,720 MXN. ¿Te cotizo el envío?",
     "Se trata de un suplemento alimenticio en polvo.",
     "Energy Gel es de uso externo: masajes, golpes y quemaduras. Nunca se ingiere.",
     "Magic Gel es un gel cosmético para cuidar tu piel.",
@@ -215,8 +215,19 @@ class BiologicalCode(unittest.TestCase):
                 self.assertEqual(pricing.quote_distributor_price(forma, 30), pricing.quote_distributor_price("combo detox", 30))
                 self.assertEqual(shipping.billable_weight_kg(1, forma), shipping.billable_weight_kg(1, "combo detox"))
                 self.assertEqual(compliance.display_name(forma), "Combo Biological Code")
-        self.assertEqual(pricing.quote_public_price("Biological Code")[0], 1982)
-        self.assertEqual(shipping.COMBO_PRODUCTS["combo detox"], ["sheyck clorofila", "colon light", "fiber tabs", "bisxantone"])
+        self.assertEqual(pricing.quote_public_price("Biological Code")[0], 1720)
+        self.assertEqual(shipping.COMBO_PRODUCTS["combo detox"], ["sheyck clorofila", "colon light", "fiber tabs", "bisxantone pet"])
+
+    def test_precio_especial_y_descuentos(self):
+        total, desglose = pricing.quote_public_price("Biological Code")
+        self.assertEqual(total, sum(precio for _, precio in desglose))
+        self.assertEqual(pricing.enrollment_offer()["gift_value"], 1720)
+        self.assertEqual(pricing.discounted_amount("Biological Code", 1720, 45), 1386)  # Lista Empresario
+        self.assertEqual(pricing.discounted_amount("Biological Code", 1720, 30), 1720)  # la lista suma $1,763
+        for pct in range(0, 61, 5):
+            self.assertLessEqual(pricing.discounted_amount("Biological Code", 1720, pct), 1720)
+        self.assertEqual(pricing.quote_public_price("Bisxantone")[0], 545)
+        self.assertEqual(shipping.estimate_weight_breakdown("Biological Code")[0][-1], ("Bisxantone PET de 1 litro", 1.1))
 
     def test_un_pedido_guardado_con_el_nombre_anterior_sale_con_el_nuevo(self):
         for telefono in (CLIENTE, main.LOGISTICS_PHONE_NUMBER):
@@ -236,14 +247,14 @@ class BiologicalCode(unittest.TestCase):
                       docs=(ROOT / "docs" / "fichas_tecnicas_combos.md").read_text(encoding="utf-8"))
         for nombre, texto in textos.items():
             self.assertNotRegex(texto, r"(?i)\b(combo|paquete) detox", nombre)
-        self.assertIn("- Combo Biological Code: Sheyck Clorofila, Colon Light, Fiber Tabs, Bisxantone. $1,982", main.SYSTEM_PROMPT)
+        self.assertIn("- Combo Biological Code: Sheyck Clorofila, Colon Light, Fiber Tabs, Bisxantone PET de 1 litro. $1,720", main.SYSTEM_PROMPT)
         self.assertTrue(find_videos("Biological Code"))
 
     def test_el_filtro_tambien_lo_vigila(self):
         for texto in ("Biological Code desintoxica tu cuerpo.", "Biological Code es ideal para bajar de peso.",
                       "Entiendo tu colitis. Biological Code te va a gustar."):
             self.assertTrue(compliance.violations(texto), texto)
-        self.assertEqual(compliance.violations("Biological Code contiene clorofila, fibras y hoja sen. Cuesta $1,982."), [])
+        self.assertEqual(compliance.violations("Biological Code contiene clorofila, fibras y hoja sen. Cuesta $1,720."), [])
 
     def test_doble_hoja_sen_queda_pendiente_de_revision(self):
         docs = (ROOT / "docs" / "fichas_tecnicas_combos.md").read_text(encoding="utf-8")
@@ -348,7 +359,7 @@ class RespuestaAlCliente(unittest.TestCase):
         self.assertIn("$569 MXN", texto)
 
     def test_los_datos_bancarios_nunca_se_reescriben(self):
-        original = "Total del Combo Detox: $1,982.\nCLABE: 072180003231876864\nDesintoxica tu cuerpo con Fiber Tabs."
+        original = "Total del Combo Detox: $1,720.\nCLABE: 072180003231876864\nDesintoxica tu cuerpo con Fiber Tabs."
         texto, modelo = self.pedir(original)
         self.assertEqual(modelo.await_count, 1)
         self.assertIn("CLABE: 072180003231876864", texto)

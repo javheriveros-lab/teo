@@ -115,7 +115,7 @@ COMBO_PRODUCTS = {
     "protocolo reconstrucción articular": ["omega plus", "bisxantone", "star bone", "super leche", "memory kids"],
     # Nombre visible: "Biological Code" (ver COMBO_NAMES). La clave no cambia: está guardada en package_profiles.
     # PENDIENTE de revisión sanitaria: Colon Light y Fiber Tabs contienen hoja sen (efecto laxante) y van juntos.
-    "combo detox": ["sheyck clorofila", "colon light", "fiber tabs", "bisxantone"],
+    "combo detox": ["sheyck clorofila", "colon light", "fiber tabs", "bisxantone pet"],
     "combo respiratorio": ["breathe strong", "sheyck clorofila", "bisxantone", "memory kids"],
     "combo circulatorio muscular": ["omega plus", "bisxantone"],
     "combo buena circulación": ["sheyck clorofila", "bisxantone", "omega plus", "cardio slim"],
@@ -266,6 +266,14 @@ _KEY_BY_ALIAS = {alias.replace(" ", ""): key for alias, key in COMBO_ALIASES.ite
 _CODE_IN_TEXT = re.compile(r"\b(?:combos?|protocolos?)\s+c\s?0?(\d{1,2})\b|^c\s?0?(\d{1,2})\b")
 
 
+# Cómo se escribe un producto de combo cuando la presentación no es la estándar.
+PRODUCT_LABELS = {"bisxantone pet": "Bisxantone PET de 1 litro"}
+
+
+def product_label(product: str) -> str:
+    return PRODUCT_LABELS.get(product) or product.title()
+
+
 def combo_code(key: str) -> str:
     return _CODE_OF_KEY[key]
 
@@ -306,7 +314,7 @@ def estimate_weight_breakdown(product_or_combo_name: str) -> tuple:
 
     combo = resolve_combo(name_lower)
     if combo:
-        breakdown = [(p.title(), _weight_for_single_product(p)) for p in COMBO_PRODUCTS[combo]]
+        breakdown = [(product_label(p), _weight_for_single_product(p)) for p in COMBO_PRODUCTS[combo]]
         total = round(sum(w for _, w in breakdown), 3)
         return breakdown, total
 

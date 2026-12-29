@@ -508,11 +508,11 @@ tres productos ni un combo marcado "no apto para menores". Para cualquier otro p
 no des cantidades para niños que no estén en esta lista.
 
 PRECIOS PÚBLICO (fuente: Lista de Precios Público 2026 de I'AM; usa esta lista si el cliente pregunta cuánto \
-cuesta un producto o un combo completo; para cotizar un combo, suma el precio de cada producto que lo compone \
-usando la presentación estándar indicada abajo):
+cuesta un producto o un combo completo; para un combo usa el precio que trae en el catálogo de combos, sin sumarlo tú: \
+algunos tienen precio especial):
 - Breathe Strong: $235
 - Bisxantone (presentación estándar, 1/2 litro): $545 — otras presentaciones a precio distinto si el cliente \
-busca algo específico: PET $1,082, Cristal $1,231.
+busca algo específico: PET de 1 litro $1,082, Cristal $1,231.
 - Sheyck Clorofila (presentación estándar, líquida): $391 — versión "Max" (más concentrada): $500.
 - Cardio Slim: $560
 - Dulce Vida: $322
@@ -2469,6 +2469,9 @@ async def _start_quote(sender_phone: str, producto: str = None, monto_producto: 
             f"Empresario 2026). Díselo con claridad y NO "
             f"le preguntes por su ID de empresario."
         )
+        if member_amount >= public_value:
+            price_note += (" Este combo ya tiene precio especial, igual o menor que su precio de distribuidor: paga el precio "
+                           "público. No le digas que se le aplicó un descuento.")
     if not team_hours.is_business_hours() and official:
         return await _start_prepaid_purchase(http_client, sender_phone, order_id, producto, member)
     id_question = "" if member else (

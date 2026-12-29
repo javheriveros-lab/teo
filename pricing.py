@@ -5,7 +5,13 @@ estándar; la composición de combos se reutiliza de shipping.COMBO_PRODUCTS. Si
 de precios o el catálogo, hay que actualizar ambos lados.
 """
 from product_images import _normalize
-from shipping import COMBO_PRODUCTS, resolve_combo
+from shipping import (
+    COMBO_NAMES,
+    COMBO_PRODUCTS,
+    combo_code,
+    product_label,
+    resolve_combo,
+)
 
 PUBLIC_PRICES = {
     "breathe strong": 235,
@@ -49,6 +55,8 @@ PUBLIC_PRICES = {
     "magic gel": 313,
     "redu gel": 289,
 }
+# Combos con precio público propio en vez de la suma de sus productos (clave interna de shipping.COMBO_PRODUCTS).
+COMBO_PRICES = {"combo detox": 1720}  # Biological Code; por separado, sus productos suman $2,519
 _PRICES = {_normalize(k): v for k, v in PUBLIC_PRICES.items()}
 
 
@@ -79,8 +87,10 @@ def quote_public_price(product_or_combo: str):
     if not norm:
         return None
     combo = resolve_combo(product_or_combo)
+    if combo in COMBO_PRICES:
+        return COMBO_PRICES[combo], [(f"Combo {COMBO_NAMES[combo_code(combo)]}, precio especial", COMBO_PRICES[combo])]
     if combo:
-        breakdown = [(p.title(), _single_price(p)) for p in COMBO_PRODUCTS[combo]]
+        breakdown = [(product_label(p), _single_price(p)) for p in COMBO_PRODUCTS[combo]]
         if any(price is None for _, price in breakdown):
             return None
         return sum(price for _, price in breakdown), breakdown
@@ -171,12 +181,14 @@ def quote_distributor_price(product_or_combo: str, pct: float):
         return None
     combo = resolve_combo(product_or_combo)
     products = COMBO_PRODUCTS[combo] if combo else None
-    rows = [(p.title(), _lookup(_DISTRIBUTOR, p)) for p in products] if products else \
+    rows = [(product_label(p), _lookup(_DISTRIBUTOR, p)) for p in products] if products else \
         [(product_or_combo.strip(), _lookup(_DISTRIBUTOR, norm))]
     if any(row is None for _, row in rows):
         return None
     breakdown = [(name, row[col], row[col + 1]) for name, row in rows]
-    return sum(b[1] for b in breakdown), sum(b[2] for b in breakdown), breakdown
+    total = sum(b[1] for b in breakdown)
+    # Un combo con precio especial nunca le sale más caro al distribuidor que al público.
+    return min(total, COMBO_PRICES.get(combo, total)), sum(b[2] for b in breakdown), breakdown
 
 
 def discounted_amount(product_or_combo: str, public_amount: float, pct: float) -> float:
@@ -185,6 +197,10 @@ def discounted_amount(product_or_combo: str, public_amount: float, pct: float) -
     listed = quote_distributor_price(product_or_combo, pct) if product_or_combo else None
     if listed:
         return float(listed[0])
+    combo = resolve_combo(product_or_combo) if product_or_combo else None
+    if combo in COMBO_PRICES:  # otro % : se aplica a la suma de los productos, no sobre el precio especial
+        regular = sum(_single_price(p) for p in COMBO_PRODUCTS[combo])
+        return min(float(COMBO_PRICES[combo]), round(regular * (1 - pct / 100), 2))
     return round(public_amount * (1 - pct / 100), 2)
 
 

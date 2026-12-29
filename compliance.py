@@ -21,6 +21,7 @@ from shipping import (
     COMBO_NAMES,
     COMBO_PRODUCTS,
     combo_code,
+    product_label,
     resolve_combo,
 )
 
@@ -41,7 +42,7 @@ def client_name(key: str) -> str:
 
 
 def combo_contents(key: str) -> str:
-    return ", ".join("Energy Gel (uso externo)" if p == "energy gel" else p.title() for p in COMBO_PRODUCTS[key])
+    return ", ".join("Energy Gel (uso externo)" if p == "energy gel" else product_label(p) for p in COMBO_PRODUCTS[key])
 
 
 def display_name(product: str) -> str:

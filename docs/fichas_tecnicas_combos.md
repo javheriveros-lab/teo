@@ -12,7 +12,7 @@ Los nombres comerciales son solo nombres. No describen un efecto en el cuerpo, e
 - Revisa los ingredientes repetidos. Si ya tomas otros suplementos, cuenta también lo que aportan.
 - No necesitas empezar todos los productos el mismo día. Consulta a un profesional de la salud cómo organizarlos.
 - Si notas algún malestar, suspende el consumo y consulta a tu médico.
-- El precio es la suma de los productos en su presentación estándar. Bisxantone se considera en botella de 1/2 litro.
+- El precio es la suma de los productos en su presentación estándar. Bisxantone se considera en botella de 1/2 litro. La excepción es el Combo Biological Code, que tiene precio especial e incluye Bisxantone PET de 1 litro.
 
 Donde aparece `PENDIENTE_VERIFICAR`, el dato falta o las fuentes no coinciden.
 
@@ -135,9 +135,9 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 | Sheyck Clorofila | Envase de 490 ml | Diluir 2 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $391 MXN |
 | Colon Light | 90 capletas | Días 1 a 3: 1 capleta. Días 4 a 6: 2 capletas. Del día 7 en adelante: 3 capletas. Después de los alimentos (etiqueta) y con al menos 2 vasos de agua. | $523 MXN |
 | Fiber Tabs | 90 capletas | 1 capleta, 30 minutos antes de desayuno, comida y cena, con un vaso de agua completo por capleta. | $523 MXN |
-| Bisxantone | Botella de 1/2 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $545 MXN |
+| Bisxantone PET | Botella PET de 1 litro | Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena. | $1,082 MXN |
 
-- **Precio público del combo:** $1,982 MXN
+- **Precio público del combo:** $1,720 MXN (precio especial; por separado suman $2,519 MXN)
 - **Por qué se complementan:** Sheyck Clorofila aporta clorofila y alga chlorella, con menta y yerbabuena; Colon Light aporta mezcla herbal con hoja sen y cromo; Fiber Tabs aporta fibras de nopal, soya y trigo, con hoja sen; Bisxantone aporta extractos de frutas y plantas con vitamina C y fibra.
 - **Ingredientes repetidos:** clorofila, hoja sen.
 - **Advertencias:** Colon Light y Fiber Tabs contienen plantas de efecto laxante: consulta a un profesional de la salud antes de tomarlos juntos. Alérgenos declarados: soya, trigo (gluten), ajonjolí. Mantener fuera del alcance de los niños. No dar a menores de edad, ni usar durante el embarazo o la lactancia, sin consultar antes a un profesional de la salud. Si tienes una condición médica o tomas medicamentos, consulta antes a tu médico. No sustituye una alimentación variada ni la atención médica.

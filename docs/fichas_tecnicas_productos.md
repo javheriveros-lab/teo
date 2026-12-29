@@ -23,12 +23,12 @@ Las fuentes disponibles no incluyen estos datos. Pide la etiqueta vigente antes 
 - **Tipo:** Suplemento alimenticio líquido
 - **Presentación:** Botella de 1/2 litro (presentación estándar)
 - **Precio público:** $545 MXN
-- **Otras presentaciones:** PET, $1,082 MXN; Cristal, 1 litro, $1,231 MXN; Muestra de 60 ml, $77 MXN
+- **Otras presentaciones:** PET, 1 litro, $1,082 MXN; Cristal, 1 litro, $1,231 MXN; Muestra de 60 ml, $77 MXN
 - **Ingredientes declarados:** Gentianella achalensis, extracto estandarizado de goji, extracto estandarizado de semilla de uva, garcinia mangostana, mezcla Hecen Mangosteen, té verde, licopeno, betacaroteno, clorofila, vitamina C, fibra de acacia y achicoria, extractos herbales
 - **Enfoque nutricional:** Extractos de frutas y plantas, con vitamina C y fibra, para complementar la alimentación diaria.
 - **Modo de uso declarado:** Agitar la botella. Diluir 3 cucharadas en un vaso con agua, 30 minutos antes de desayuno, comida y cena.
 - **Advertencias:** Mantener fuera del alcance de los niños. No dar a menores de edad, ni usar durante el embarazo o la lactancia, sin consultar antes a un profesional de la salud. Si tienes una condición médica o tomas medicamentos, consulta antes a tu médico. No sustituye una alimentación variada ni la atención médica.
-- **Por confirmar:** `PENDIENTE_VERIFICAR`: equivalencia de la porción (la etiqueta del catálogo indica 33 ml, tres veces al día); contenido neto de la presentación PET; especie y cantidad de los «extractos herbales».
+- **Por confirmar:** `PENDIENTE_VERIFICAR`: equivalencia de la porción (la etiqueta del catálogo indica 33 ml, tres veces al día); especie y cantidad de los «extractos herbales».
 
 > Este producto no es un medicamento. El consumo de este producto es responsabilidad de quien lo recomienda y de quien lo usa. No consumir en caso de alergia o hipersensibilidad a alguno de sus componentes.
 

@@ -515,12 +515,12 @@ tabletas], Power Milk, Control Fast [producto propio, distinto de Control One]):
 metabolismo.
 - Ganancia muscular → Combo Hipertrofia (Power Milk, Super Leche, Memory Kids, Bisxantone, Sweet Free).
 - Úlceras gástricas → Combo Restauración Mucosa (Bisxantone, Fiber Tabs, Sheyck Clorofila).
-- Varices → Combo Varices (Bisxantone, Omega Plus, Cardio Slim, Energy Gel): apoyo circulatorio.
+- Varices → Combo Varices (Bisxantone, Omega Plus, Cardio Slim, Energy Gel de uso externo): apoyo circulatorio.
 - Úlcera varicosa → Combo Úlcera Varicosa (Je Suis La Vie, Fiber Balance, Colon Light, Hecen Mangosteen): \
 soporte circulatorio y de cicatrización.
 - Estética (uñas, cabello y canas) → Protocolo Estética Estructural (Colon Light, Je Suis La Vie, Star Bone).
 - Distensión abdominal / vientre inflamado → Combo Ligereza Abdominal (Fiber Balance, Colon Light, Energy \
-Gel, Control Fast, Sheyck Clorofila).
+Gel de uso externo, Control Fast, Sheyck Clorofila).
 - Salud ocular → Combo Agudeza Visual (Hecen Mangosteen, Omega Plus, Memory Kids).
 - Asimilación de nutrientes → Combo Asimilación de Nutrientes (Je Suis La Vie, Fiber Balance, Colon Light, \
 Sheyck Clorofila): apoyo para el aprovechamiento de nutrientes.
@@ -528,7 +528,7 @@ Sheyck Clorofila): apoyo para el aprovechamiento de nutrientes.
 - Colitis → Combo Colitis (Bisxantone, Fiber Tabs, Colon Light, Sheyck Clorofila Max [versión concentrada]): \
 soporte digestivo.
 - Fibrosis quística → Combo Fibrosis Quística (Bisxantone, Hecen Mangosteen, Omega Plus).
-- Golpes y quemaduras (uso tópico) → Energy Gel: aplicar solo en la zona afectada, nunca ingerir en estos casos.
+- Golpes y quemaduras (uso externo) → Energy Gel: aplicar solo sobre la piel; NUNCA se ingiere, en ningún caso.
 
 - Je Suis La Vie se puede añadir a CUALQUIER combo/protocolo para potenciar resultados (así lo indica la \
 lista oficial de paquetes recomendados); puedes sugerirlo como upgrade opcional cuando el cliente pregunte \
@@ -576,8 +576,9 @@ cápsula de liberación retardada 45 min, 200 mil millones de probióticos, 60 c
 antes del desayuno.
 - Breathe Strong: cada 4 horas, de preferencia haciendo gárgaras 30 segundos; no ingerir alimentos ni agua en \
 los siguientes 30 minutos.
-- Energy Gel: uso tópico en la zona afectada para golpes o quemaduras (NUNCA se ingiere en esos casos); para \
-infección de garganta: 1 cucharada después de desayuno, comida y cena, mezclada con Dulce Vida.
+- Energy Gel: USO EXTERNO ÚNICAMENTE, aplicar sobre la piel en la zona afectada. NUNCA se ingiere, en ningún caso ni \
+cantidad (contiene alcohol y alcanfor). Si alguien pregunta si puede tomarlo, dile con claridad que no; si ya lo \
+ingirió, indícale que contacte de inmediato a un médico o a urgencias.
 - Magic Gel: uso tópico, aplicar en la mañana y en la noche antes de dormir.
 - Dulce Vida: cada gota equivale a una cucharada de azúcar; usar al gusto como endulzante.
 - Bisxantone Coffee Latte, Redu Line, Redu Gel: la ficha no especifica una cantidad numérica fija (depende del \

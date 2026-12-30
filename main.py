@@ -222,7 +222,7 @@ ni siquiera si el cliente la menciona primero: reformula su pregunta con el voca
 repetir el término que usó.
 - A los productos combinados llámalos "combo" y por el nombre exacto del catálogo de abajo ("Combo Vitafruta", "Combo Menta y Miel"). Nunca digas \
 "paquete". Di siempre "Combo" antes del nombre. Los nombres son solo nombres: no los expliques como un efecto ni prometas un cambio \
-en el cuerpo, el ánimo o la apariencia jugando con ellos (nada de "refresca tu sistema"), ni digas que saben a eso. Si la persona usa un nombre anterior, contéstale con el nombre del catálogo y lo que contiene, sin repetir el suyo.
+en el cuerpo, el ánimo o la apariencia jugando con ellos (nada de "refresca tu sistema"), ni digas que saben a eso. Si la persona usa un nombre anterior, dile que ese combo ahora se llama como aparece en el catálogo y atiéndelo igual, sin repetir el nombre anterior.
 - No menciones ni promociones "Protagonist Upgrade" por ahora: es una fase posterior del proceso de venta \
 que todavía no está activa.
 
@@ -5430,7 +5430,7 @@ async def _passes_access_filter(http_client, sender_phone: str, text: str, refer
     return False
 
 
-async def _comply(reply: str, messages: list) -> str:
+async def _comply(reply: str, messages: list, user_text: str = "") -> str:
     """Segunda barrera sanitaria antes de contestarle al cliente: si la respuesta le atribuye a un producto un efecto o lo
     liga a una enfermedad, se reescribe una vez; si aun así no cumple, se quitan esas frases."""
     reply = compliance.for_client(reply)
@@ -5451,6 +5451,7 @@ async def _comply(reply: str, messages: list) -> str:
         if fixed and compliance.same_facts(reply, fixed):
             reply = fixed
         reply = compliance.strip(reply)
+    reply = compliance.with_new_name(reply, user_text)
     recent = [m.get("content") for m in messages if m.get("role") == "assistant"]
     return compliance.with_legend(reply, recent)
 
@@ -5492,7 +5493,7 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
                 reply = await _run_tool_and_get_final_reply(http_client, sender_phone, messages, response_message)
             else:
                 reply = (response_message.content or "").strip() or EMPTY_REPLY_FALLBACK
-            reply = await _comply(reply, messages)
+            reply = await _comply(reply, messages, user_text)
 
             history.append({"role": "assistant", "content": reply})
             storage.log_message(sender_phone, "assistant", reply)
@@ -5509,7 +5510,7 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
                     max_tokens=1000,
                 )
                 reply = (fallback_completion.choices[0].message.content or "").strip() or EMPTY_REPLY_FALLBACK
-                reply = await _comply(reply, messages)
+                reply = await _comply(reply, messages, user_text)
                 history.append({"role": "assistant", "content": reply})
                 storage.log_message(sender_phone, "assistant", reply)
                 return reply

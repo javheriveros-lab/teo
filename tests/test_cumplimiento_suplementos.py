@@ -337,6 +337,29 @@ class RespuestaAlCliente(unittest.TestCase):
         self.assertTrue(texto.startswith(CUMPLE[0]))
         self.assertIn("no son medicamentos", texto)
 
+    def test_avisa_el_nombre_nuevo_si_usan_el_anterior(self):
+        for clave in shipping.COMBO_PRODUCTS:
+            self.nuevo_cliente()
+            nuevo = compliance.client_name(clave)
+            with self.subTest(clave):
+                texto, modelo = self.pedir("Con gusto te lo cotizo. ¿Me compartes tu ubicación?", texto=f"Quiero el {clave.title()}")
+                self.assertTrue(texto.startswith(f"Ese combo ahora se llama *{nuevo}*.\n\nCon gusto"), texto)
+                notas = [m["content"] for m in modelo.await_args.kwargs["messages"] if m["role"] == "system"]
+                self.assertTrue(any("COMBO CON NOMBRE NUEVO" in n and nuevo in n for n in notas))
+
+    def test_el_aviso_no_se_duplica_ni_sale_de_mas(self):
+        ya = "¡Claro! Ese combo ahora se llama Combo Biological Code y cuesta $1,720."
+        self.assertEqual(self.pedir(ya, texto="Quiero el Combo Detox")[0].count("ahora se llama"), 1)
+        for pedido in ("Quiero el Combo Biological Code", "quiero el combo mar y menta", "hola"):
+            self.nuevo_cliente()
+            self.assertNotIn("ahora se llama", self.pedir("Con gusto.", texto=pedido)[0])
+        self.nuevo_cliente()
+        self.assertIn("*Combo Vitamenta*", self.pedir("Con gusto.", texto="quiero el paquete migrana")[0])
+        self.nuevo_cliente()
+        self.assertIn("Esos combos ahora se llaman *Combo Biological Code* y *Combo Vitamenta*.",
+                      self.pedir("Con gusto.", texto="combo detox y combo migraña")[0])
+        self.assertIn("Combo Biological Code", compliance.combo_note("quiero el detox"))
+
     def test_la_leyenda_no_se_repite_en_cada_mensaje(self):
         self.pedir(CUMPLE[0])
         texto, _ = self.pedir("Fiber Balance cuesta $569 MXN.", texto="¿precio?")

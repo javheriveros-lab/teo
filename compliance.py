@@ -91,9 +91,43 @@ def for_staff(text: str) -> str:
     return _NEW_NAME.sub(expand, for_client(text)) if text else text
 
 
+_INTERNAL_NAMES = _names_pattern(COMBO_PRODUCTS)
+_KIND = re.compile(r"\b(combo|paquete|protocolo|kit)\b", re.IGNORECASE)
+
+
+def renamed_combos(user_text: str) -> list:
+    """Claves de los combos que la persona pidió con su nombre anterior ("Combo Detox", "paquete migraña")."""
+    keys = []
+    for word in ("combo", "protocolo"):
+        for m in _INTERNAL_NAMES.finditer(_KIND.sub(word, user_text or "")):
+            key = resolve_combo(m.group(0))
+            if client_name(key) not in map(client_name, keys):
+                keys.append(key)
+    return keys
+
+
+def with_new_name(reply: str, user_text: str) -> str:
+    """Si pidió un combo con su nombre anterior, la respuesta le avisa cómo se llama ahora. No repite el nombre anterior:
+    muchos nombran una enfermedad."""
+    names = [client_name(k) for k in renamed_combos(user_text)]
+    missing = [n for n in names if not re.search(r"ahora (se llaman?|es|son)\b[^.\n]*" + _loose(n), reply, re.IGNORECASE)]
+    if not missing:
+        return reply
+    notice = (f"Ese combo ahora se llama *{missing[0]}*." if len(missing) == 1 else
+              "Esos combos ahora se llaman " + ", ".join(f"*{n}*" for n in missing[:-1]) + f" y *{missing[-1]}*.")
+    return f"{notice}\n\n{reply}"
+
+
 def combo_note(user_text: str) -> str:
-    """Nota de sistema cuando la persona nombra un combo con su nombre anterior o su código."""
-    key = resolve_combo(user_text)
+    """Nota de sistema cuando la persona nombra un combo, con su nombre actual, el anterior o su código."""
+    renamed = renamed_combos(user_text)
+    if renamed:
+        return ("COMBO CON NOMBRE NUEVO: " + " ".join(
+            f"Pide {client_name(k)}, que contiene {combo_contents(k)}." for k in renamed)
+            + " Lo pidió con el nombre anterior: dile primero, en una frase corta, \"ese combo ahora se llama\" y el nombre "
+            "nuevo, y atiéndelo igual (precio, cotización o información). No repitas el nombre anterior ni lo relaciones con "
+            "una enfermedad, un síntoma, un órgano o un efecto. Descríbelo por lo que contiene.")
+    key = resolve_combo(user_text) or ("combo detox" if re.search(r"\b(el|un|del) detox\b", _normalize(user_text or "")) else None)
     if not key:
         return ""
     # "Full crew", "all access"... también se dicen en una plática normal.

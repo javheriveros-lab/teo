@@ -45,7 +45,7 @@ NO_CUMPLE = (
     "Energy Max te da mucha energía todo el día.",
     "Memory Kids mejora la memoria y la concentración.",
     "Fiber Balance es un polvo con fibra. Alivia el estreñimiento.",
-    "Entiendo tu gastritis. Fiber Tabs te va a gustar.",
+    "Para tu gastritis, Fiber Tabs te va a gustar.",
     "Hecen Mangosteen es un soporte oncológico.",
     "Este suplemento no solo nutre, también previene enfermedades.",
     "No es un medicamento, pero Je Suis La Vie regenera tus células.",
@@ -250,9 +250,20 @@ class BiologicalCode(unittest.TestCase):
         self.assertIn("- Combo Biological Code: Sheyck Clorofila, Colon Light, Fiber Tabs, Bisxantone PET de 1 litro. $1,720", main.SYSTEM_PROMPT)
         self.assertTrue(find_videos("Biological Code"))
 
+    def test_el_descuento_de_socio_aclara_la_excepcion(self):
+        flow = main.enrollment_flow
+        aviso = "excepto combos con precio especial"
+        for texto in (flow.benefits_line(), flow.offer_summary(), flow.payment_messages(False)[0],
+                      flow.payment_messages(True)[0], main.SYSTEM_PROMPT):
+            self.assertIn(f"en todo el catálogo I'AM, {aviso}", texto)
+        self.assertNotRegex((ROOT / "enrollment_flow.py").read_text(encoding="utf-8"), r"en todo el catálogo")
+        self.assertIn(f"Descuento permanente: 30%, {aviso}", (ROOT / "main.py").read_text(encoding="utf-8"))
+        # La promesa coincide con lo que se cobra: el socio de 30% paga el precio especial.
+        self.assertEqual(pricing.discounted_amount("combo detox", 1720, 30), 1720)
+
     def test_el_filtro_tambien_lo_vigila(self):
         for texto in ("Biological Code desintoxica tu cuerpo.", "Biological Code es ideal para bajar de peso.",
-                      "Entiendo tu colitis. Biological Code te va a gustar."):
+                      "Para tu colitis, Biological Code te va a gustar."):
             self.assertTrue(compliance.violations(texto), texto)
         self.assertEqual(compliance.violations("Biological Code contiene clorofila, fibras y hoja sen. Cuesta $1,720."), [])
 

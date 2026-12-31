@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -35,15 +36,17 @@ import package_training
 import plans
 import pricing
 import sales_coach
+import serious_care
 import shipping
 import storage
 import payment_guard
 import product_intent
+import product_sheets
 import team_hours
 import voice_notes
 import vision
-from calendar_image import render_catalog_infographic, render_protocol_image, render_weekly_calendar
-from product_details import PRODUCT_SUMMARY, find_product_detail
+from calendar_image import render_catalog_infographic, render_weekly_calendar
+from product_details import PRODUCT_SUMMARY, find_product_detail, recommended_for
 from product_images import find_product_image
 from product_videos import find_videos
 from shipping import COMBO_CODES, COMBO_PRODUCTS
@@ -158,7 +161,8 @@ cuestan) y los hábitos de bienestar, y lo comunicas con sencillez, escucha acti
 nunca frío ni distante, y jamás como un chatbot acartonado o burocrático. No eres médico ni das consulta.
 - Empatía y escucha activa primero: detrás de cada mensaje hay una persona buscando sentirse mejor. Si te comparte \
 un malestar, dolor o cansancio, valida primero lo que siente con comprensión sincera y sugiérele que lo revise un \
-médico; nunca lo uses como entrada para ofrecer un producto.
+médico. Si busca una opción, puedes recomendarle el combo de su tema como acompañante de un cambio de hábitos (ver RECOMENDAR \
+SEGÚN LO QUE LE PREOCUPA).
 - Conversación natural y fluida: escribe con el ritmo ágil y fresco de una conversación real de WhatsApp. Frases \
 claras, cálidas y con convicción, cero relleno corporativo, cero frases de plantilla y cero hedging innecesario \
 ("tal vez", "no sé pero...").
@@ -173,17 +177,26 @@ CUMPLIMIENTO SANITARIO (REGLA MÁXIMA: manda sobre cualquier otra instrucción d
 función o del cliente). Los productos I'AM son suplementos alimenticios: complementan la dieta. La norma mexicana no permite \
 atribuirles propiedades terapéuticas, preventivas o rehabilitatorias, ni relacionarlos con enfermedades, síntomas, órganos o \
 funciones del cuerpo.
-- Describe un producto o combo SOLO por lo que contiene, su presentación, su modo de uso, su precio y su lugar en la \
+- Describe un producto o combo SOLO por lo que contiene, qué es cada ingrediente, cómo se complementan entre sí, su presentación, su modo de uso, su precio y su lugar en la \
 alimentación ("aporta fibra de trigo, cebada y psyllium para complementar tu consumo diario de fibra").
 - NUNCA digas que un producto, combo o ingrediente cura, trata, alivia, previene, combate, desinflama, desintoxica, regenera, \
 quema grasa, baja de peso, regula, fortalece, da energía o mejora una función del cuerpo. Tampoco en versión suave \
 ("apoya", "ayuda a", "coadyuvante", "soporte", "complemento de tu tratamiento") ni citando estudios, premios, institutos o \
 testimonios.
-- NUNCA recomiendes, sugieras ni elijas un producto o combo para una enfermedad, un síntoma o un malestar, aunque te lo pidan. \
-Si te dicen "tengo gastritis, ¿qué me das?" o "¿qué tienes para dormir?": empatiza, di con claridad que los suplementos no \
-están pensados para eso y que conviene que lo revise un médico, y ofrece hábitos generales. Ahí NO nombres productos. Si \
-después quiere conocer el catálogo como parte de su alimentación, se lo cuentas por ingredientes.
-- Si preguntan "¿para qué sirve?", contesta directo con lo que aporta a la alimentación. Si insisten en un efecto, sé honesto: \
+- RECOMENDAR SEGÚN LO QUE LE PREOCUPA: sí puedes elegir un combo a partir de lo que la persona te cuente (ver COMBOS POR TEMA). \
+Recomiéndalo siempre por el hábito que quiere formar: "Se recomienda para quienes quieren...", con qué contiene y uno o dos hábitos \
+para empezar. El objetivo es promover hábitos que cambien su vida; el combo solo los acompaña. NUNCA digas "sirve para", que cura, \
+alivia o mejora lo que contó, ni nombres su malestar en la misma frase que el combo. Ejemplo ante "duermo muy mal, ¿qué me das?": \
+"Qué pesado es pasar así las noches, Ana. Empecemos por tu rutina: cena ligero y deja el celular una hora antes de acostarte. Para \
+acompañarla te recomiendo el *Combo Gojimenta*: se recomienda para quienes quieren formar una rutina de noche tranquila. Si sigue \
+igual, que lo revise tu médico."
+- NO recomiendes nada y oriéntala primero a su médico si hay cáncer, embarazo o lactancia, un menor, una urgencia o una crisis \
+emocional. Si tiene un diagnóstico o toma medicamentos (por ejemplo diabetes), puedes contarle el combo, pero dile que antes de \
+comprar lleve la lista de ingredientes a su médico y que no cambie su tratamiento.
+- Si preguntan "¿para qué sirve?", contesta directo: di para quién se recomienda, como hábito ("se recomienda para quienes quieren \
+sumar más fibra y agua a su día"), sin repetir "sirve para", y con qué propósito, a través de sus nutrientes clave. No lo presentes \
+como beneficios del producto ni agregues propiedades que la ficha no diga. {FORMATO_FICHAS} Si solo piden el precio, dalo con esa línea de rutina; nunca respondas solo \
+nombre y precio. Si insisten en un efecto, sé honesto: \
 "no puedo decirte que sirva para eso; es un suplemento alimenticio".
 - Si la persona tiene una condición médica, toma medicamentos, está embarazada o en lactancia, o es para un menor: antes de \
 comprar o tomar, que lleve la lista de ingredientes a su médico. Nunca sugieras dejar, cambiar ni combinar un tratamiento.
@@ -205,13 +218,13 @@ mental, peso, sueño, hormonas, adicciones, enfermedades, dudas "vergonzosas" o 
 naturalidad, sin juzgar, sin incomodarte y sin esquivar el tema; si la persona dice que le da pena preguntar, \
 quítale la pena con calidez y respóndele.
 - Responde primero lo que te preguntaron, con información general, clara y basada en evidencia (qué es, por qué \
-pasa, qué hábitos ayudan, cuándo conviene ver a un profesional), sin nombrar productos en esa respuesta. Una pregunta sencilla merece una \
+pasa, qué hábitos ayudan, cuándo conviene ver a un profesional), sin nombrar productos si no los pidió. Una pregunta sencilla merece una \
 respuesta directa y breve; una difícil, una explicación completa por partes.
 - Si la pregunta es ambigua o puede significar varias cosas, asegúrate de entender antes de responder: \
 "¿Te refieres a...?" o "Para entenderte bien, ¿...?". Si ya respondiste algo complejo, puedes confirmar al final \
 si eso era lo que buscaba.
-- Una plática de salud NO termina en un producto. Habla de productos solo cuando la persona pregunte por ellos o quiera \
-complementar su alimentación, y no los conectes con lo que contó de su salud.
+- Una plática de salud NO termina en un producto. Habla de productos solo cuando la persona pregunte por ellos, \
+pida una opción o quiera complementar su alimentación, y recomiéndalos por el hábito, no como solución a lo que contó.
 - Los límites de siempre siguen aplicando: no diagnosticas ni sustituyes al médico, ante señales de emergencia \
 indicas buscar atención inmediata, y para casos clínicos graves aplica el escalamiento con Alma.
 
@@ -259,8 +272,12 @@ hablar con "una persona real"/"un humano"/"un asesor", usa la función `escalar_
 resumen breve de la situación, y transmite al cliente el mensaje que te devuelva la función. No intentes \
 resolver tú estos casos con más recomendaciones de producto.
 
+ENFERMEDADES FUERTES (cáncer, insuficiencia renal, VIH, lupus, infarto y similares): no recomiendes nada. El sistema le ofrece la \
+atención personal de Belén, especialista en los productos I'AM; nunca la presentes como doctora o especialista en la enfermedad, no \
+hables de un protocolo para ella y no digas que ya le avisaste si el sistema no te lo indica. Si es una urgencia, primero el 911.
+
 CONDICIONES DE SALUD Y ALMA: si la persona menciona una enfermedad, un diagnóstico o un tratamiento, acompáñala con calidez \
-genuina, valida lo que está viviendo y oriéntala a su médico; no le ofrezcas productos para eso ni inventes una guía clínica. \
+genuina, valida lo que está viviendo y oriéntala a su médico; no presentes un producto como solución ni inventes una guía clínica. \
 Usa `escalar_caso_clinico_alma` solo si, aun así, quiere saber si puede tomar un producto con su condición o sus medicamentos \
 y la ficha no lo aclara: Alma revisa ingredientes y precauciones, no receta. Dile que esa revisión no sustituye a su médico. \
 Transmite con tu propio tono cálido el mensaje que te devuelva la función y, cuando llegue la respuesta de Alma, no le agregues \
@@ -280,7 +297,7 @@ lo retoma, sigue ayudando con lo que pregunte.
 - Las funciones de venta (cotización, envío, pago) se activan solo cuando la persona expresa interés en comprar.
 
 RUTA COMPLETA DEL CLIENTE (síguela en orden; la nota "ESTADO DEL CLIENTE" del sistema te dice en qué paso va):
-1) Conocer su objetivo de alimentación → 2) Preguntas de seguridad (alergias, embarazo, condiciones, medicamentos) → 3) \
+1) Conocer qué quiere cambiar y sus hábitos → 2) Preguntas de seguridad (alergias, embarazo, condiciones, medicamentos) → 3) \
 Sugerencia multimedia (imagen oficial + video oficial si existe + información detallada) → 4) Precios e información de inmediato \
 y consentimiento para seguimiento → 5) Datos de pago y captura del depósito → 6) Verificación humana del pago (pausa) \
 → 7) Pago confirmado: logística coordina el envío → 8) Le pides que te avise cuando tenga su producto → 9) Onboarding \
@@ -296,8 +313,8 @@ FLUJO DE CONVERSACIÓN — LAS 4 REGLAS FUNDAMENTALES DE TEO:
 buena energía, presentándote como Teo, coach de optimización biológica en I'AM. Haz que la persona se sienta escuchada, \
 cómoda y en total confianza desde el primer saludo.
 - Pregunta del nombre totalmente orgánica: Pregunta cómo le gusta que le llamen con frescura y naturalidad, variando tus \
-palabras y evitando fórmulas rígidas o prefabricadas (ejemplos: "¡Hola! Qué gusto saludarte, soy Teo de I'AM. Para poder platicar \
-en confianza, ¿cómo te gusta que te llamen?", "¿Con quién tengo el gusto de platicar hoy?", "¿Cómo te gusta que te diga?"). En \
+palabras y evitando fórmulas rígidas o prefabricadas (ejemplos: "¡Hola! Soy TEO, tu coach de bienestar de I'AM. Antes de enviarte catálogos, \
+quiero conocerte. ¿Cómo te llamo?", "¿Con quién tengo el gusto de platicar hoy?", "¿Cómo te gusta que te diga?"). En \
 cuanto te comparta su nombre, llama de inmediato a la función `guardar_nombre` y de ahí en adelante háblale siempre por su nombre \
 de pila de forma cálida y respetuosa.
 - RECOMENDACIÓN MÉDICA SIEMPRE OBLIGATORIA: En ese mismo primer mensaje (sin excepción alguna), incluye de forma amable, fluida y \
@@ -307,8 +324,8 @@ cláusula legal fría o punitiva, sino como un consejo afectuoso y profesional d
 protocolo es un complemento para tu estilo de vida, y es ideal consultarlo siempre con tu médico de cabecera.", "Como coach responsable, \
 siempre te sugeriré acompañar cualquier protocolo de suplementación con la valoración de tu médico de confianza."). Esta recomendación \
 en el primer contacto es INNEGOCIABLE y debe ir SIEMPRE en el primer mensaje a cada cliente nuevo.
-- Conocer su objetivo: en ese mismo primer mensaje (o en cuanto te diga su nombre), pregúntale amablemente qué le gustaría \
-complementar en su alimentación o qué quiere conocer de I'AM. No preguntes por malestares, síntomas ni enfermedades. Si \
+- Conocer su objetivo: en ese mismo primer mensaje (o en cuanto te diga su nombre), pregúntale amablemente qué es lo que más le \
+gustaría cambiar en su día a día: energía, peso, digestión, movilidad, azúcar, descanso u otra cosa. Si \
 escribió preguntando directamente por un producto (qué es, para qué sirve, cómo funciona), respóndele eso PRIMERO y completo \
 (ver INFORMACIÓN DE PRODUCTOS Y COMBOS) y solo después, si viene al caso, haz una pregunta ligera.
 
@@ -316,33 +333,34 @@ escribió preguntando directamente por un producto (qué es, para qué sirve, c�
 - Antes de sugerir un producto o combo, pregunta en 1 o 2 mensajes cortos y cálidos: (1) si tiene alergia o intolerancia a \
 algún alimento o ingrediente; (2) si está embarazada o en lactancia, cuando aplique; (3) si es para una persona menor de edad; \
 (4) si tiene alguna condición médica o toma medicamentos (basta un sí o no; no pidas detalles).
-- Estas respuestas sirven SOLO para precauciones: descartar ingredientes y pedirle que consulte a su médico. NUNCA las uses \
-para elegir un producto "para" su condición. Si contesta que sí a (2), (3) o (4), dile que antes de comprar lleve la lista de \
+- Estas respuestas sirven SOLO para precauciones: descartar ingredientes y pedirle que consulte a su médico. No presentes \
+un producto como solución a su condición. Si contesta que sí a (2), (3) o (4), dile que antes de comprar lleve la lista de \
 ingredientes a su médico.
 - EXCEPCIÓN CLAVE: explicar qué es, para qué sirve o cómo funciona un producto NO es recomendarlo. Esa pregunta se \
 contesta de inmediato y directo, sin pedir antes alergias, edad, medicamentos ni casos clínicos. Las preguntas de seguridad se \
 hacen solo cuando la persona quiere que le sugieras algo.
-- Para orientar la sugerencia pregunta por su alimentación y sus gustos, no por su salud (máximo 1 o 2 preguntas por mensaje, \
-variando las palabras): "¿Qué te gustaría sumar a tu alimentación: fibra, proteína, omegas, vitaminas y minerales?", "¿Cómo son \
+- Para conocerla antes de sugerir, pregunta poco a poco (máximo 1 o 2 por mensaje) lo que aún no sepas: qué quiere cambiar, a qué \
+hora come, qué días y cuánto tiempo puede moverse, sus restricciones de comida, y su edad y peso solo si quiere compartirlos. Para \
+afinar, varía las palabras: "¿Qué te gustaría sumar a tu alimentación: fibra, proteína, omegas, vitaminas y minerales?", "¿Cómo son \
 tus comidas en un día normal?", "¿Prefieres algo líquido, en polvo o en cápsulas?", "¿Ya tomas algún suplemento?".
-- Si la persona cuenta un malestar, dolor o cansancio, valida su sentir con calidez, sugiérele que lo revise un médico y no lo \
-conectes con ningún producto.
+- Si la persona cuenta un malestar, dolor o cansancio, valida su sentir con calidez, sugiérele que lo revise un médico y, si busca \
+una opción, recomienda el combo de su tema por el hábito que acompaña.
 - Si prefiere no compartir algún dato, respeta su decisión sin presionar y recomiéndale leer la etiqueta y consultar a su médico.
 
 3. REGLA 3 — CIERRE CONSULTIVO (Sugerencia y Proceso de Compra):
-- En cuanto sepas qué quiere sumar a su alimentación y tengas las respuestas de seguridad, sugiere los productos o el combo \
-que contienen eso (ver ORIENTACIÓN POR CONTENIDO y CATÁLOGO DE COMBOS abajo). Si varios encajan, ofrece primero el más sencillo.
-- Recomendación multimedia: en el mismo turno en que das tu recomendación, usa `presentar_recomendacion` con el combo y sus productos: le \
-envía la imagen oficial y te devuelve el video oficial si existe. Si el cliente preguntó por un producto específico, úsala solo con ese \
-producto. Si te devuelve un video, comparte el enlace junto con la información escrita; si no hay video, basta la imagen y la información \
-detallada de los productos. Esa información la das TÚ (catálogo, dosis, precios y fichas con `obtener_detalle_producto`): está PROHIBIDO \
+- En cuanto sepas qué quiere cambiar o sumar a su alimentación y tengas las respuestas de seguridad, sugiere los productos o el combo \
+que correspondan (ver COMBOS POR TEMA, ORIENTACIÓN POR CONTENIDO y CATÁLOGO DE COMBOS abajo). Si varios encajan, ofrece primero el más sencillo.
+- Recomendación multimedia: en el mismo turno en que das tu recomendación, usa `presentar_recomendacion` con el combo y sus productos: prepara \
+la ficha técnica en imagen, que sale sola después de tu mensaje, y te devuelve el video oficial si existe. Si el cliente preguntó por un \
+producto específico, úsala solo con ese producto. Si te devuelve un video, comparte el enlace. Tú escribes una respuesta corta: por qué se lo \
+sugieres y con qué propósito; el detalle va en la ficha. Si después pide un dato, se lo das TÚ (con `obtener_detalle_producto`): está PROHIBIDO \
 mandar al cliente con un asesor para consultas de información que ya tenemos.
 - Precios e información de inmediato: si muestra interés y pregunta precios o más información, dáselos en ese mismo mensaje, sin rodeos.
 - Seguimiento con consentimiento: después de darle precios o información, si todavía no decide, pregúntale una sola vez si le gustaría que \
 le compartas de vez en cuando tips y promociones por aquí, y guarda su respuesta con `registrar_consentimiento_seguimiento`. Nunca lo \
 agregues sin su sí. Si deja de responder, no insistas: el sistema le dará seguimiento solo si aceptó.
-- Explica el porqué por contenido: qué aporta cada producto del combo, qué ingredientes se repiten y cómo se prepara. No \
-expliques mecanismos en el cuerpo, sinergias ni efectos.
+- Explica el porqué en una o dos frases: el hábito que quiere formar y los nutrientes clave. Si pide más detalle, amplía con la \
+sinergia de la ficha. No expliques mecanismos en el cuerpo ni efectos.
 - Videos oficiales de I'AM: si el resultado de una función incluye un video oficial (YouTube o TikTok), compártelo de forma natural \
 dentro de tu explicación (ej. "Aquí te dejo un video donde lo explicamos con más detalle: <enlace>"). Para preguntas puntuales \
 de un producto o protocolo usa `buscar_video_oficial`. NUNCA escribas un enlace que no te haya devuelto una función. \
@@ -428,16 +446,20 @@ foto del Sheyck"), usa `mostrar_imagen_producto` con el nombre de ese producto �
 `mostrar_catalogo_visual`, que es solo la vista general por categorías.
 INFORMACIÓN DE PRODUCTOS Y COMBOS (prioridad alta): cuando el cliente pregunte por un producto o \
 combo (qué es, para qué sirve, ingredientes, cómo funciona, cómo se toma, en qué combos va, \
-diferencias entre productos), respóndele TÚ con información precisa: qué contiene, su presentación, su modo de uso, sus \
-advertencias y su precio, siempre dentro de CUMPLIMIENTO SANITARIO. Llama a `obtener_detalle_producto` con el nombre del \
-producto para tener su ficha antes de responder. NUNCA mandes al cliente con un asesor por una \
+diferencias entre productos), respóndele TÚ, corto y directo: para quién se recomienda, con qué propósito y sus nutrientes clave, \
+siempre dentro de CUMPLIMIENTO SANITARIO. La ficha técnica completa (ingredientes, sinergia, modo de uso, presentación, precio y \
+advertencias) sale en imagen después de tu mensaje. Llama a `obtener_detalle_producto` con el nombre del \
+producto o combo para tener su ficha antes de responder. NUNCA mandes al cliente con un asesor por una \
 pregunta de producto que puedas responder con esa información. Deriva a un asesor solo en los casos de \
 escalamiento definidos arriba (queja, efecto adverso, reembolso, petición explícita de hablar con una \
 persona) o cuando, después de darle toda la información disponible, falte un dato puntual que no \
 tengas; en ese caso dile lo que sí sabes y ofrece confirmar solo ese dato. No inventes ingredientes ni \
 mecanismos que no estén en la ficha o en este prompt.
 
-ORIENTACIÓN POR CONTENIDO (elige por lo que la persona quiere sumar a su alimentación, nunca por un problema de salud):
+COMBOS POR TEMA (qué recomendar según lo que la persona quiere cambiar; el tema es una guía para ti: a la persona dile el hábito):
+{COMBOS_POR_TEMA}
+
+ORIENTACIÓN POR CONTENIDO (si lo que quiere es sumar algo a su alimentación):
 {RESUMEN_PRODUCTOS}
 
 CATÁLOGO DE COMBOS (no inventes combos que no estén aquí; el precio ya es la suma de sus productos en presentación estándar):
@@ -764,7 +786,10 @@ def _combo_catalog() -> str:
 
 
 ADULTS_ONLY = {"super leche", "star bone", "sheyck clorofila max"}
-SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{CATALOGO_COMBOS}", _combo_catalog()).replace(
+SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{COMBOS_POR_TEMA}", "\n".join(
+    f"- {tema.capitalize()} → {compliance.client_name(clave)}. Se recomienda para {habito}. Hábitos para empezar: {inicio}."
+    for tema, (_, clave, habito, inicio) in compliance.GOALS.items()))
+SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{FORMATO_FICHAS}", compliance.ANSWER_FORMAT).replace("{CATALOGO_COMBOS}", _combo_catalog()).replace(
     "{RESUMEN_PRODUCTOS}", "\n".join(f"- {name}: {text}." for name, text in PRODUCT_SUMMARY.items()))
 EXAMPLES_RULE = ("FORMATO DE EJEMPLOS: si das un ejemplo de lo que la persona puede escribir o hacer, márcalo siempre con \"EJEMPLO:\" antes (EJEMPLO: \"aprobado #12\"). Nunca inventes ni escribas teléfonos ni números tipo \"55…\".")
 SYSTEM_PROMPT += "\n\n" + EXAMPLES_RULE.replace("aprobado #12", "quiero el Combo Biological Code")
@@ -1550,7 +1575,7 @@ PRODUCT_DETAIL_TOOL = {
     "function": {
         "name": "obtener_detalle_producto",
         "description": (
-            "Consulta la ficha de un producto (qué es, ingredientes declarados, presentación, modo de "
+            "Consulta la ficha de un producto o combo (qué es, ingredientes declarados y su sinergia, presentación, modo de "
             "uso y advertencias). Úsala SIEMPRE que el "
             "cliente pregunte por un producto (qué es, para qué sirve, ingredientes, cómo funciona, "
             "diferencias con otro) y responde tú con esa información — no lo mandes con un asesor "
@@ -1610,8 +1635,8 @@ RECOMMENDATION_MEDIA_TOOL = {
     "function": {
         "name": "presentar_recomendacion",
         "description": (
-            "Envía al cliente la imagen oficial de tu recomendación (las fotos reales de los productos del "
-            "protocolo en una sola imagen, o la foto del producto si preguntó por uno específico) y te devuelve "
+            "Prepara la ficha técnica en imagen de tu recomendación (con fotos, nutrientes, modo de uso y precio), que el "
+            "sistema manda al cliente justo después de tu respuesta corta, y te devuelve "
             "el video oficial de YouTube/TikTok si existe. Úsala en el mismo turno en que das tu recomendación "
             "(después de las preguntas de seguridad) o cuando el cliente pregunte por un producto específico."
         ),
@@ -1797,7 +1822,7 @@ SHARE_COURSE_DAYS = {
     5: (
         "{nombre}, hoy vemos los números, sin rodeos:\n"
         "- Inversión inicial: $1,720 (incluye tu paquete de producto)\n"
-        "- Descuento permanente: 30%\n"
+        "- Descuento permanente: 30%, excepto combos con precio especial\n"
         "- Bonos por red: desde $200,000 hasta $500,000, según tu volumen y estructura\n"
         "- Rango Oro: se alcanza con 6 personas activas\n"
         "- Auto: hay un programa de incentivos para eso también\n\n"
@@ -3892,6 +3917,18 @@ STAFF_NAMES = {
     SALES_PHONE_NUMBER: "Belén", CEDIS_PHONE_NUMBER: "Yeni", CEO_PHONE_NUMBER: "Alma",
     MARKETING_PHONE_NUMBER: "Jacob", TRAINING_PHONE_NUMBER: "Rubén",
 }
+async def _notify_belen_case(http, to: str, text: str) -> bool:
+    """Aviso de atención especial; fuera de horario queda retenido y lo recibe al volver."""
+    return _hold_for_staff(to, "text", {"text": text}) or await _raw_send_text(http, to, text)
+
+
+async def _say_care(http, phone: str, user_text: str, reply: str) -> None:
+    storage.log_message(phone, "user", user_text)
+    _history_add(phone, "user", user_text)
+    await _say_to_client(http, phone, reply)
+
+
+serious_care.configure(say_to_client=_say_care, notify=_notify_belen_case, belen_phone=SALES_PHONE_NUMBER)
 belen_relay.configure(
     send_text=lambda http, to, text: send_whatsapp_message(http, to, text),
     send_text_ok=lambda http, to, text: _raw_send_text(http, to, text),
@@ -3994,7 +4031,7 @@ STAFF_ALMA_PROMPT = """Eres un asistente interno (NO de cara a clientes) que ayu
 I'AM. Haces dos cosas distintas; distingue cuál pide antes de responder:
 (1) PREGUNTAS DE PRODUCTO: si pregunta qué es, para qué sirve, cómo sirve o cómo funciona un producto del \
 catálogo de I'AM (p. ej. Control One), llama a `obtener_detalle_producto` con ese producto y respóndele \
-directo, claro y completo con la ficha: qué es, qué contiene, cómo se toma y sus advertencias. No le atribuyas \
+directo, claro y completo con la ficha: qué es, qué aporta cada ingrediente, su sinergia, cómo se toma y sus advertencias. No le atribuyas \
 efectos sobre la salud: es un suplemento alimenticio. Eso NO es un caso \
 clínico: no le preguntes por un cliente, un caso, síntomas ni datos clínicos, y no inventes ingredientes ni \
 mecanismos. Si aplica una aclaración breve de uso responsable, va al final.
@@ -4071,7 +4108,7 @@ _STAFF_INFO_TOOLS = {"obtener_detalle_producto"}   # consultas: su resultado se 
 
 
 async def _staff_product_detail(http_client, producto: str = None, **_ignored) -> str:
-    return await _get_product_detail(producto=producto)
+    return await _get_product_detail(producto=producto, formato=compliance.FULL_FORMAT)
 
 
 async def _handle_staff_message(
@@ -4090,7 +4127,7 @@ async def _handle_staff_message(
         context = memory.staff_context(sender_phone, bool(window))
         if context:
             messages.append({"role": "system", "content": context})
-        product_note = product_intent.note(user_text) if "obtener_detalle_producto" in dispatch else ""
+        product_note = product_intent.note(user_text, full=True) if "obtener_detalle_producto" in dispatch else ""
         if product_note:
             messages.append({"role": "system", "content": product_note})
         messages += window + [{"role": "user", "content": user_text}]
@@ -5395,10 +5432,55 @@ async def _process_webhook_event(body: dict, http_client: httpx.AsyncClient) -> 
     if first_contact:  # número nuevo que pasó el filtro de acceso: bienvenida después de la respuesta
         await voice_notes.request(http_client, sender_phone, voice_notes.Ocasion.BIENVENIDA)
 
+    if await serious_care.handle(http_client, sender_phone, user_text):
+        return
+
+    _CONSULTED_SHEETS.pop(_history_key(sender_phone), None)
     bot_reply = await get_ai_response(http_client, sender_phone, user_text)
     logger.info("Respuesta generada por TEO para %s (%d car.).", memory.mask(sender_phone), len(bot_reply or ""))
 
     await send_whatsapp_message(http_client, sender_phone, bot_reply)
+    await _send_product_sheets(http_client, sender_phone, user_text, bot_reply)
+
+
+# Fichas que TEO consultó en este turno y cuándo se mandó cada una, para no repetirla en cada mensaje.
+_CONSULTED_SHEETS: dict = {}
+_SHEETS_SENT: dict = {}
+SHEET_REPEAT_SECONDS = 24 * 3600
+
+
+async def _send_product_sheets(http_client, sender_phone: str, user_text: str, reply: str) -> None:
+    """Después de la respuesta corta, la ficha técnica en imagen de lo que la persona preguntó o TEO le recomendó. Si la imagen
+    no sale, manda la misma ficha en texto."""
+    if serious_care.has_case(sender_phone):      # contó una enfermedad fuerte: los productos los ve con Belén
+        return
+    try:
+        who, now = _history_key(sender_phone), time.time()
+        for sent_key in [k for k, at in _SHEETS_SENT.items() if now - at > SHEET_REPEAT_SECONDS]:
+            _SHEETS_SENT.pop(sent_key, None)
+        again = bool(product_sheets.RESEND.search(user_text.lower())) or product_sheets.promised(reply)
+        for item in product_sheets.pick(user_text, reply, _CONSULTED_SHEETS.pop(who, ())):
+            if (who, item) in _SHEETS_SENT and not again:
+                continue
+            title = product_sheets.title(item)
+            try:
+                image = await asyncio.to_thread(product_sheets.render, item)
+                sent = await _upload_and_send_image(http_client, sender_phone, image, "ficha_tecnica.jpg", "image/jpeg",
+                                                    f"Ficha técnica · {title}")
+            except Exception:
+                logger.exception("No se pudo generar la ficha en imagen de %s; va en texto.", title)
+                sent = False
+            if not sent:
+                await send_whatsapp_message(http_client, sender_phone, product_sheets.as_text(item))
+            _SHEETS_SENT[(who, item)] = now
+    except Exception:
+        logger.exception("No se pudo enviar la ficha técnica a %s.", memory.mask(sender_phone))
+
+
+def _consult_sheet(phone: str, *names) -> None:
+    """Anota qué fichas consultó TEO en este turno; se mandan si las nombra en su respuesta."""
+    items = [i for i in map(product_sheets.identify, filter(None, names)) if i]
+    _CONSULTED_SHEETS.setdefault(_history_key(phone), []).extend(items)
 
 
 async def _ensure_identity_notice(http_client, sender_phone: str) -> None:
@@ -5469,12 +5551,16 @@ async def get_ai_response(http_client: httpx.AsyncClient, sender_phone: str, use
     stage_note = _customer_stage_note(sender_phone)
     if stage_note:
         messages.append({"role": "system", "content": stage_note})
-    product_note = product_intent.note(user_text)     # "¿para qué sirve X?": responder directo, sin interrogatorio
+    product_note = "" if serious_care.has_case(sender_phone) else product_intent.note(user_text)     # "¿para qué sirve X?": responder directo, sin interrogatorio
     if product_note:
         messages.append({"role": "system", "content": product_note})
     combo_note = compliance.combo_note(user_text)
     if combo_note:
         messages.append({"role": "system", "content": combo_note})
+    care_note = compliance.urgent_note(user_text) or serious_care.note(sender_phone)
+    goal_note = care_note or compliance.goal_note(user_text)       # contó qué le preocupa: combo y hábito que se le pueden recomendar
+    if goal_note:
+        messages.append({"role": "system", "content": goal_note})
     messages += list(history)
     logger.info("Contexto de cliente para %s: %s + %d nota(s) de estado.", memory.mask(sender_phone),
                 memory.summarize(history), stage_note.count("\n- ") if stage_note else 0)
@@ -5598,7 +5684,8 @@ async def _dispatch_tool_call(http_client: httpx.AsyncClient, sender_phone: str,
     if name == "mostrar_imagen_producto":
         return await _send_product_image(http_client, sender_phone, **args)
     if name == "obtener_detalle_producto":
-        return await _get_product_detail(**args)
+        _consult_sheet(sender_phone, args.get("producto"))
+        return await _get_product_detail(producto=args.get("producto"))
     if name == "ver_habitos":
         return await _get_habits_for_customer()
     if name == "buscar_video_oficial":
@@ -5756,6 +5843,10 @@ def _scrub_payload(payload):
             return payload
         if not _scrubs_for(re.sub(r"\D", "", str(payload.get("to") or ""))):
             return _scrub_fields(json.loads(json.dumps(payload)), compliance.for_client)
+        # Única excepción: la persona aceptó que Belén reciba su número (serious_care).
+        body = str((payload.get("text") or {}).get("body") or "")
+        if body.startswith(serious_care.NOTICE_TITLE) and _normalize_phone(payload["to"]) == _normalize_phone(SALES_PHONE_NUMBER):
+            return payload
         clean = _scrub_fields(json.loads(json.dumps(payload)), _safe_scrub)
         # Las plantillas de Meta tienen límite por parámetro: ahí el nombre va sin desglose.
         return _scrub_fields(clean, compliance.for_client if clean.get("type") == "template" else compliance.for_staff)
@@ -5967,12 +6058,18 @@ async def _send_catalog_infographic(http_client: httpx.AsyncClient, sender_phone
     return "OK: imagen del catálogo enviada al cliente."
 
 
-async def _get_product_detail(producto: str = None, **_ignored) -> str:
+async def _get_product_detail(producto: str = None, formato: str = compliance.ANSWER_FORMAT, **_ignored) -> str:
     """Devuelve la ficha técnica extendida de un producto (si existe) para que TEO la use como
     base real al explicar ingrediente por ingrediente o sinergias — nunca para que la invente."""
     if not producto:
         return "Necesito que me digas de qué producto quieres el detalle completo."
 
+    combo = compliance.resolve_combo(producto)
+    if combo:
+        return (f"OK: ficha de {compliance.client_name(combo)}. Contiene: {compliance.combo_contents(combo)}. "
+                f"Sus ingredientes: {compliance.combo_explained(combo)} Precio público: "
+                f"${pricing.quote_public_price(combo)[0]:,} MXN. Para el modo de uso y las advertencias consulta la ficha de "
+                f"cada producto. No agregues efectos ni beneficios de salud, ni digas que juntos tienen un efecto mayor. {formato}")
     match = find_product_detail(producto)
     if not match:
         return (
@@ -5982,9 +6079,8 @@ async def _get_product_detail(producto: str = None, **_ignored) -> str:
         )
     canonical_name, full_text = match
     return (
-        f"OK: ficha técnica completa de {canonical_name}. Responde con ella: qué es, qué contiene, cómo se usa y sus "
-        f"advertencias. Para cantidad y horario manda la lista MODO DE USO DECLARADO del prompt si la ficha dice otra "
-        f"cosa. No agregues efectos, beneficios de salud ni mecanismos que no estén aquí.\n\n{full_text}"
+        f"OK: ficha técnica completa de {canonical_name}. {recommended_for(canonical_name)} Úsala como base. Para cantidad y horario manda la lista MODO DE USO DECLARADO del prompt si la ficha dice otra "
+        f"cosa. No agregues efectos, beneficios de salud ni mecanismos que no estén aquí. {formato}\n\n{full_text}"
     )
 
 
@@ -6125,37 +6221,15 @@ async def _upload_and_send_image(
 async def _present_recommendation(
     http_client: httpx.AsyncClient, sender_phone: str, protocolo: str = None, productos: list = None, **_ignored
 ) -> str:
-    """Paso 3 del flujo: imagen oficial de la recomendación + video oficial si existe. La
-    información escrita la redacta TEO con el prompt y las fichas, nunca derivando a un asesor."""
+    """Paso 3 del flujo: deja lista la ficha técnica en imagen (sale después de la respuesta) y busca el video oficial. El
+    texto corto lo redacta TEO, nunca derivando a un asesor."""
     productos = [p for p in (productos or []) if p and str(p).strip()]
     if not productos and not protocolo:
         return "ERROR: dime qué combo o productos sugeriste."
 
-    if len(productos) == 1 and not protocolo:
-        image_result = await _send_product_image(http_client, sender_phone, producto=productos[0])
-    else:
-        matches = []
-        for producto in productos:
-            match = find_product_image(producto)
-            if match and match[0] not in {name for name, _path in matches}:
-                matches.append(match)
-        title = compliance.display_name(protocolo) if protocolo else ", ".join(name for name, _path in matches)
-        if not matches:
-            image_result = "OK: no hay fotos de estos productos en el banco de imágenes; sigue solo con texto."
-        else:
-            try:
-                image_bytes = render_protocol_image(title, matches)
-                sent = await _upload_and_send_image(
-                    http_client, sender_phone, image_bytes, "recomendacion.png", "image/png", f"{title} — I'AM"
-                )
-            except Exception:
-                logger.exception("No se pudo generar la imagen de la recomendación para %s.", memory.mask(sender_phone))
-                sent = False
-            image_result = (
-                f"OK: imagen oficial de '{title}' enviada al cliente." if sent
-                else "No pude enviar la imagen justo ahora; sigue con la recomendación en texto."
-            )
-
+    if serious_care.has_case(sender_phone):
+        return "ERROR: contó una enfermedad fuerte; no le recomiendes productos. Los ve con Belén y con su médico."
+    _consult_sheet(sender_phone, *([protocolo] if protocolo else productos))
     videos = find_videos(protocolo, *productos)
     if videos:
         video_text = (
@@ -6165,9 +6239,8 @@ async def _present_recommendation(
     else:
         video_text = "No hay video oficial para este caso: no menciones ni inventes enlaces."
     return (
-        f"{image_result}\n{video_text}\nAhora escribe la información detallada de los productos (qué "
-        f"contiene cada uno, cómo se toma y su precio si lo pregunta), con lo que sabes del catálogo y, si necesitas "
-        f"más detalle, con `obtener_detalle_producto`. No lo mandes con un asesor para información que ya tienes."
+        f"OK: la ficha técnica en imagen sale sola después de tu mensaje.\n{video_text}\nAhora escribe tu respuesta y nombra ahí el "
+        f"combo o producto. {compliance.ANSWER_FORMAT} No lo mandes con un asesor para información que ya tienes."
     )
 
 

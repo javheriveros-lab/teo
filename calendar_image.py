@@ -43,7 +43,7 @@ CATALOG_GROUPS = [
     ("Con proteína en polvo", {"power milk", "power shake", "rica leche", "super leche"}),
     ("Con ácidos grasos omega", {"omega plus"}),
     ("Con fibra", {"fiber balance", "fiber tabs"}),
-    ("Extractos de frutas y plantas", set()),
+    ("Extractos botánicos", set()),
 ]
 
 
@@ -247,49 +247,6 @@ def render_catalog_infographic() -> bytes:
     _draw_column(left_categories, MARGIN)
     _draw_column(right_categories, MARGIN * 2 + col_width)
 
-    buffer = BytesIO()
-    img.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def render_protocol_image(title: str, products: list) -> bytes:
-    """Imagen oficial de una recomendación: el nombre del protocolo y la foto real de cada producto
-    (products: lista de (nombre, ruta_de_imagen), máximo 6) en una cuadrícula, con el mismo estilo
-    del calendario."""
-    products = products[:6]
-    cols = 1 if len(products) == 1 else 2 if len(products) in (2, 4) else 3
-    rows = -(-len(products) // cols)
-    cell_w = (WIDTH - MARGIN * (cols + 1)) // cols
-    photo_h = cell_w
-    label_h = 44
-    height = HEADER_H + MARGIN + rows * (photo_h + label_h + MARGIN) + 40
-
-    img = Image.new("RGB", (WIDTH, height), COLOR_BG)
-    draw = ImageDraw.Draw(img)
-    title_font = _font(30)
-    subtitle_font = _font(17)
-    label_font = _font(19, bold=True)
-    footer_font = _font(14)
-
-    draw.rectangle([0, 0, WIDTH, HEADER_H], fill=COLOR_HEADER_BG)
-    draw.text((MARGIN, 34), "Suplementos alimenticios I'AM", font=subtitle_font, fill=COLOR_ACCENT)
-    for i, line in enumerate(_wrap(draw, title, title_font, WIDTH - 2 * MARGIN)[:2]):
-        draw.text((MARGIN, 62 + i * 38), line, font=title_font, fill=COLOR_HEADER_TEXT)
-
-    for index, (name, path) in enumerate(products):
-        row, col = divmod(index, cols)
-        x = MARGIN + col * (cell_w + MARGIN)
-        y = HEADER_H + MARGIN + row * (photo_h + label_h + MARGIN)
-        with Image.open(path) as photo:
-            photo = photo.convert("RGB")
-            photo.thumbnail((cell_w, photo_h))
-            img.paste(photo, (x + (cell_w - photo.width) // 2, y + (photo_h - photo.height) // 2))
-        label = _wrap(draw, name, label_font, cell_w)[0]
-        draw.text((x + (cell_w - draw.textlength(label, font=label_font)) / 2, y + photo_h + 10), label,
-                  font=label_font, fill=COLOR_TEXT)
-
-    draw.text((MARGIN, height - 32), "I'AM · Suplementos alimenticios, no son medicamentos.", font=footer_font,
-              fill=COLOR_TEXT_MUTED)
     buffer = BytesIO()
     img.save(buffer, format="PNG")
     return buffer.getvalue()

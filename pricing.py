@@ -101,7 +101,9 @@ def quote_public_price(product_or_combo: str):
 # --- Membresía de socio (inscripción) ---------------------------------------
 ENROLLMENT_FEE = 1720              # MXN, cuota única de inscripción
 ENROLLMENT_GIFT = "Combo Biological Code"    # regalo de bienvenida incluido en la cuota
-MEMBER_DISCOUNT_PCT = 30           # descuento de por vida en todo el catálogo
+MEMBER_DISCOUNT_PCT = 30           # descuento de por vida, con el alcance de DISCOUNT_SCOPE
+DISCOUNT_EXCEPTION = "excepto combos con precio especial"  # los de COMBO_PRICES
+DISCOUNT_SCOPE = f"en todo el catálogo I'AM, {DISCOUNT_EXCEPTION}"
 
 
 def enrollment_offer() -> dict:

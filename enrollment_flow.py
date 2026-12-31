@@ -105,7 +105,7 @@ def benefits_line() -> str:
     o = _offer()
     gift_value = f" (valor de {_money(o['gift_value'])})" if o["gift_value"] else ""
     return (f"*{o['gift']} gratis* de bienvenida{gift_value} y *{o['discount_pct']}% de descuento de por vida* "
-            f"en todo el catálogo I'AM")
+            f"{pricing.DISCOUNT_SCOPE}")
 
 
 def offer_summary() -> str:
@@ -113,7 +113,7 @@ def offer_summary() -> str:
     o = _offer()
     return (f"cuota única de inscripción {_money(o['fee'])} MXN, que incluye {o['gift']} gratis de bienvenida"
             + (f" (valor de {_money(o['gift_value'])})" if o["gift_value"] else "")
-            + f" y {o['discount_pct']}% de descuento de por vida en todo el catálogo I'AM")
+            + f" y {o['discount_pct']}% de descuento de por vida {pricing.DISCOUNT_SCOPE}")
 
 
 def payment_messages(sponsored: bool) -> list:
@@ -125,7 +125,7 @@ def payment_messages(sponsored: bool) -> list:
     return [
         f"🎁 *Beneficios de ser socio I'AM*{who and ' (para tu invitado)'}:\n"
         f"• *{o['gift']} gratis* de bienvenida{gift_value}\n"
-        f"• *{o['discount_pct']}% de descuento de por vida* en todo el catálogo I'AM",
+        f"• *{o['discount_pct']}% de descuento de por vida* {pricing.DISCOUNT_SCOPE}",
         f"💲 *Precio:* la inscripción{who} es una cuota única de *{_money(o['fee'])} MXN* y ya incluye esos beneficios.",
         f"🏦 *Datos para tu depósito o transferencia:*\n\n{_cfg['bank_text']}",
         "📸 En cuanto hagas el pago, mándame por aquí la *captura de pantalla* de tu comprobante y seguimos con el alta.",
@@ -209,7 +209,7 @@ def welcome_text(name: str = None, discount_pct: float = None, empresario_id: st
         f"{saludo} Tu alta como socio ya quedó activa.\n\n"
         + id_block +
         f"Tus beneficios:\n"
-        f"• *{pct}% de descuento de por vida* en todo el catálogo: se aplica solo en cada compra "
+        f"• *{pct}% de descuento de por vida* {pricing.DISCOUNT_SCOPE}: se aplica solo en cada compra "
         f"que hagas conmigo, sin que me vuelvas a dar tu ID.\n"
         f"• Tu *{o['gift']} de regalo*"
         + (f" (valor de {_money(o['gift_value'])})" if o["gift_value"] else "")
@@ -685,7 +685,7 @@ async def review(http, telefono_aspirante: str = None, accion: str = None, motiv
     if sponsor_id and (not leader or leader.get("commission_pct") is None):
         commission_note = (f" Su líder (ID {sponsor_id}) aún no tiene % de comisión: dímelo cuando lo sepas para "
                            f"sus cortes (\"comisión de <líder> <%>\").")
-    return (f"✅ {name} quedó activ@ como socio con ID {new_id} y {pct:g}% de descuento de por vida (ya guardado: se "
+    return (f"✅ {name} quedó activ@ como socio con ID {new_id} y {pct:g}% de descuento de por vida, {pricing.DISCOUNT_EXCEPTION} (ya guardado: se "
             f"le aplica solo en cada compra); bienvenida y día 1 del entrenamiento enviados"
             + (" y su patrocinador ya fue notificado" if enrollment.get("sponsor_phone") else "")
             + f". Le pedí su ubicación para cotizar el envío de su Combo Biological Code.{gift_note}{commission_note}")

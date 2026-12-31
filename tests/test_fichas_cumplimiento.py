@@ -11,8 +11,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import compliance
 from pricing import PUBLIC_PRICES, quote_public_price
-from product_details import PRODUCT_DETAIL_FILES
+from product_details import (
+    INGREDIENTS_EXPLAINED,
+    PRODUCT_DETAIL_FILES,
+    PRODUCT_ROUTINE,
+    find_product_detail,
+    routine,
+)
 from product_images import _normalize
 from shipping import COMBO_CODES, COMBO_PRODUCTS
 
@@ -106,6 +113,36 @@ class DatosDelCatalogo(unittest.TestCase):
                                      sorted(clave_precio(p) for p in COMBO_PRODUCTS[combo]))
                     total, _ = quote_public_price(combo)
                     self.assertIn(f"**Precio público del combo:** {pesos(total)}", ficha)
+
+
+class IngredientesYSinergia(unittest.TestCase):
+    """Cada ficha explica el producto por sus ingredientes y cómo se complementan, no por beneficios."""
+
+    def test_productos(self):
+        self.assertEqual(set(INGREDIENTS_EXPLAINED), set(PRODUCT_DETAIL_FILES))
+        self.assertEqual(set(PRODUCT_ROUTINE), set(PRODUCT_DETAIL_FILES))
+        for producto, (aporta, sinergia) in INGREDIENTS_EXPLAINED.items():
+            with self.subTest(producto):
+                self.assertEqual(compliance.violations(f"{producto}: {aporta} {sinergia}"), [])
+                ficha = find_product_detail(producto)[1]
+                self.assertEqual(compliance.violations(f"{producto}: {routine(producto)}"), [])
+                self.assertIn(f"En tu rutina: {routine(producto)}\n", ficha)
+                self.assertIn(f"- **En tu rutina:** {routine(producto)}\n", PRODUCTOS)
+                self.assertIn(f"Qué aporta cada ingrediente: {aporta}\nSinergia de ingredientes: {sinergia}\n", ficha)
+                self.assertIn(f"- **Qué aporta cada ingrediente:** {aporta}\n- **Sinergia de ingredientes:** {sinergia}\n", PRODUCTOS)
+
+    def test_combos(self):
+        por_clave = {t.split(" · ")[0]: f for t, f in fichas(COMBOS).items()}
+        for clave, (combo, *_) in COMBO_CODES.items():
+            with self.subTest(clave):
+                sinergia = compliance.combo_synergy(combo)
+                self.assertEqual(compliance.violations(f"{compliance.client_name(combo)}: {compliance.combo_explained(combo)}"), [])
+                self.assertIn(f"**Qué aporta cada producto:** {compliance.combo_ingredients(combo)}\n", por_clave[clave])
+                self.assertIn(f"**Sinergia de ingredientes:** {sinergia}\n", por_clave[clave])
+                self.assertIn(f"**Momentos del día:** {compliance.combo_routine(combo)}\n", por_clave[clave])
+                for producto in COMBO_PRODUCTS[combo]:      # ningún producto queda sin explicar
+                    self.assertIn(compliance.product_label(producto), sinergia)
+                self.assertIn(sinergia, compliance.combo_note(compliance.client_name(combo)))
 
 
 if __name__ == "__main__":

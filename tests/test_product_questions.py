@@ -86,6 +86,19 @@ class DetectorDeConsulta(unittest.TestCase):
         self.assertIn("NO es recomendarlo", note)
         self.assertIn("No pidas síntomas", note)
         self.assertIn('obtener_detalle_producto` con "Control One"', note)
+        self.assertIn("por sus ingredientes y su sinergia, no por beneficios", note)
+        self.assertIn("Cardo mariano: aporta silimarina", note)
+        self.assertIn("En la rutina: Cápsulas de plantas con fibra, antes del desayuno.", note)
+        for texto in (note, main.SYSTEM_PROMPT, main.compliance.combo_note("combo vitafruta")):
+            self.assertIn(main.compliance.ANSWER_FORMAT, texto)
+        self.assertNotIn("sinergias ni efectos", main.SYSTEM_PROMPT)
+
+    def test_la_ficha_de_un_combo_se_explica_por_sus_ingredientes(self):
+        for nombre in ("Combo Biological Code", "combo detox"):
+            ficha = asyncio.run(main._get_product_detail(nombre))
+            self.assertIn("ficha de Combo Biological Code", ficha)
+            self.assertIn("Sinergia: Fiber Tabs pone fibra", ficha)
+            self.assertIn("$1,720 MXN", ficha)
 
     def test_si_trae_una_condicion_se_permite_preguntar_despues(self):
         note = product_intent.note("¿Para qué sirve Control One? tengo gastritis")

@@ -1,0 +1,854 @@
+{
+ "Bisxantone": {
+  "intro": "Xantonas, catequinas, proantocianidinas y licopeno en una sola fórmula líquida. Bisxantone concentra antioxidantes de distintas fuentes, con vitamina C y fibra prebiótica.",
+  "ingredientes": [
+   [
+    "Garcinia mangostana y mezcla Hecen Mangosteen",
+    "aportan xantonas"
+   ],
+   [
+    "Extracto estandarizado de semilla de uva",
+    "aporta proantocianidinas"
+   ],
+   [
+    "Extracto estandarizado de goji",
+    "aporta polisacáridos y carotenoides"
+   ],
+   [
+    "Té verde",
+    "aporta catequinas, entre ellas la EGCG"
+   ],
+   [
+    "Licopeno y betacaroteno",
+    "dos carotenoides antioxidantes"
+   ],
+   [
+    "Vitamina C",
+    "vitamina antioxidante"
+   ],
+   [
+    "Clorofila",
+    "pigmento vegetal"
+   ],
+   [
+    "Gentianella achalensis y extractos herbales",
+    "la parte botánica de la fórmula"
+   ],
+   [
+    "Fibra de acacia y achicoria",
+    "fibra prebiótica; la achicoria aporta inulina"
+   ]
+  ],
+  "sinergia": "Las xantonas, las catequinas y las proantocianidinas son polifenoles; el licopeno y el betacaroteno son carotenoides. La fórmula reúne las dos familias de antioxidantes con vitamina C y suma la fibra prebiótica de acacia y achicoria."
+ },
+ "Je Suis La Vie": {
+  "intro": "Astrágalo con xantonas, catequinas, proantocianidinas y carotenoides: la fórmula botánica más completa de I'AM.",
+  "ingredientes": [
+   [
+    "Astrágalo",
+    "el ingrediente que la distingue; aporta astragalósidos"
+   ],
+   [
+    "Garcinia mangostana y mezcla Hecen Mangosteen",
+    "aportan xantonas"
+   ],
+   [
+    "Extracto estandarizado de semilla de uva",
+    "aporta proantocianidinas"
+   ],
+   [
+    "Extracto estandarizado de goji",
+    "aporta polisacáridos"
+   ],
+   [
+    "Té verde",
+    "aporta catequinas"
+   ],
+   [
+    "Licopeno y betacaroteno",
+    "dos carotenoides antioxidantes"
+   ],
+   [
+    "Vitamina C",
+    "vitamina antioxidante"
+   ],
+   [
+    "Clorofila, Gentianella achalensis y extractos herbales",
+    "la parte herbal de la fórmula"
+   ],
+   [
+    "Fibra de acacia y achicoria",
+    "fibra prebiótica"
+   ]
+  ],
+  "sinergia": "El astrágalo se integra a una base de polifenoles (xantonas, catequinas y proantocianidinas), carotenoides y vitamina C, junto con fibra prebiótica de acacia y achicoria."
+ },
+ "Hecen Mangosteen": {
+  "intro": "Garcinia mangostana con vitaminas C y E, zinc y selenio: 14 nutrientes y extractos en una misma fórmula.",
+  "ingredientes": [
+   [
+    "Garcinia mangostana",
+    "aporta xantonas"
+   ],
+   [
+    "Extracto de uva",
+    "aporta resveratrol"
+   ],
+   [
+    "Extracto de arándanos",
+    "aporta antocianinas"
+   ],
+   [
+    "Té verde",
+    "aporta catequinas"
+   ],
+   [
+    "Licopeno y betacaroteno",
+    "carotenoides; el betacaroteno es precursor de la vitamina A"
+   ],
+   [
+    "Vitaminas C y E",
+    "vitaminas antioxidantes"
+   ],
+   [
+    "Zinc y selenio",
+    "minerales esenciales"
+   ],
+   [
+    "Equinácea purpúrea, saw palmetto, Gentianella achalensis y extracto de fruta de la pasión",
+    "los extractos botánicos de la fórmula"
+   ]
+  ],
+  "sinergia": "La vitamina C es hidrosoluble y la vitamina E, liposoluble: son dos antioxidantes que se complementan. A ellas se suman las xantonas, el resveratrol, los carotenoides, el zinc y el selenio."
+ },
+ "Sheyck Clorofila": {
+  "intro": "Clorofila y alga chlorella en una bebida con menta y yerbabuena, sin azúcar.",
+  "ingredientes": [
+   [
+    "Clorofila",
+    "pigmento vegetal que contiene magnesio en su estructura"
+   ],
+   [
+    "Alga chlorella",
+    "microalga de alta densidad nutricional, con proteína y clorofila propia"
+   ],
+   [
+    "Menta",
+    "aporta mentol"
+   ],
+   [
+    "Yerbabuena",
+    "aporta carvona, su compuesto aromático"
+   ]
+  ],
+  "sinergia": "La clorofila se suma a la que contiene de forma natural la chlorella, y la menta y la yerbabuena aportan los compuestos aromáticos que le dan su frescura."
+ },
+ "Sheyck Clorofila Max": {
+  "intro": "Clorofila y alga chlorella con menta y yerbabuena, en su versión Max.",
+  "ingredientes": [
+   [
+    "Clorofila",
+    "pigmento vegetal que contiene magnesio en su estructura"
+   ],
+   [
+    "Alga chlorella",
+    "microalga de alta densidad nutricional, con proteína y clorofila propia"
+   ],
+   [
+    "Menta",
+    "aporta mentol"
+   ],
+   [
+    "Yerbabuena",
+    "aporta carvona, su compuesto aromático"
+   ]
+  ],
+  "sinergia": "La clorofila se suma a la que contiene de forma natural la chlorella, y la menta y la yerbabuena aportan sus compuestos aromáticos."
+ },
+ "Cardio Slim": {
+  "intro": "Eryngium heterophyllum, extracto de jamaica y cancerina: tres extractos botánicos en una bebida sin azúcar.",
+  "ingredientes": [
+   [
+    "Hierba del sapo (Eryngium heterophyllum)",
+    "el ingrediente principal; aporta saponinas"
+   ],
+   [
+    "Extracto de jamaica",
+    "aporta antocianinas, sus pigmentos antioxidantes"
+   ],
+   [
+    "Cancerina",
+    "extracto de planta de uso tradicional en México"
+   ]
+  ],
+  "sinergia": "El Eryngium heterophyllum es la base de la fórmula, la jamaica le suma antocianinas y la cancerina completa el trío botánico."
+ },
+ "Breathe Strong": {
+  "intro": "Compuestos fenólicos, péptidos, enzimas y ácidos orgánicos en una base de miel de abeja.",
+  "ingredientes": [
+   [
+    "Miel de abeja",
+    "la base natural del jarabe"
+   ],
+   [
+    "Compuestos fenólicos",
+    "antioxidantes de origen natural"
+   ],
+   [
+    "Péptidos",
+    "cadenas cortas de aminoácidos"
+   ],
+   [
+    "Enzimas",
+    "proteínas de origen natural"
+   ],
+   [
+    "Ácidos orgánicos",
+    "parte de la composición natural de la miel"
+   ]
+  ],
+  "sinergia": "La miel de abeja es el vehículo de la fórmula y reúne en cada toma los compuestos fenólicos, los péptidos, las enzimas y los ácidos orgánicos."
+ },
+ "Renover Shot": {
+  "intro": "Coenzima Q10, magnesio, vitamina C y goji en dos atomizaciones debajo de la lengua. Sin cápsulas y sin preparar nada.",
+  "ingredientes": [
+   [
+    "Coenzima Q10",
+    "también llamada ubiquinona; está presente de forma natural en las células"
+   ],
+   [
+    "Magnesio",
+    "mineral esencial"
+   ],
+   [
+    "Vitamina C",
+    "vitamina antioxidante"
+   ],
+   [
+    "Extracto estandarizado de goji",
+    "aporta polisacáridos y carotenoides"
+   ]
+  ],
+  "sinergia": "La vitamina C y el goji forman la parte antioxidante, y la coenzima Q10 y el magnesio completan la fórmula en un formato que cabe en tu bolsa."
+ },
+ "Dulce Vida": {
+  "intro": "Sucralosa con vitamina C en gotas: todo el dulzor, sin azúcar, para tu café, tus aguas o tus postres.",
+  "ingredientes": [
+   [
+    "Sucralosa",
+    "endulzante sin calorías y de alto poder: bastan unas gotas"
+   ],
+   [
+    "Vitamina C",
+    "vitamina antioxidante"
+   ]
+  ],
+  "sinergia": "La sucralosa endulza sin añadir azúcar y la vitamina C suma un nutriente que los endulzantes normalmente no llevan."
+ },
+ "Biotic": {
+  "intro": "Siete cepas probióticas y raíz de achicoria: 200 mil millones de probióticos en cápsulas de liberación retardada.",
+  "ingredientes": [
+   [
+    "Lactobacillus animalis y Lactobacillus acidophilus",
+    "dos cepas del género Lactobacillus"
+   ],
+   [
+    "Lacticaseibacillus rhamnosus y Lacticaseibacillus casei",
+    "dos cepas del género Lacticaseibacillus"
+   ],
+   [
+    "Lactiplantibacillus plantarum",
+    "cepa del género Lactiplantibacillus"
+   ],
+   [
+    "Bifidobacterium adolescentis y Bifidobacterium longum",
+    "dos cepas del género Bifidobacterium"
+   ],
+   [
+    "Raíz de achicoria",
+    "prebiótico que aporta inulina"
+   ]
+  ],
+  "sinergia": "La raíz de achicoria es el prebiótico, es decir, el alimento de los probióticos. Al llevar los dos juntos, las siete cepas llegan con su propio sustrato."
+ },
+ "Colon Light": {
+  "intro": "Hoja sen, cola de caballo, cocolmeca, orégano y picolinato de cromo, con un plan gradual de una a tres capletas.",
+  "ingredientes": [
+   [
+    "Hoja sen",
+    "aporta senósidos, de efecto laxante; por eso se empieza con una capleta"
+   ],
+   [
+    "Cola de caballo",
+    "aporta sílice y flavonoides"
+   ],
+   [
+    "Cocolmeca",
+    "aporta saponinas"
+   ],
+   [
+    "Orégano",
+    "aporta timol y carvacrol"
+   ],
+   [
+    "Picolinato de cromo",
+    "mineral esencial unido a ácido picolínico"
+   ]
+  ],
+  "sinergia": "La hoja sen es el ingrediente principal y la acompañan los compuestos de la cola de caballo, la cocolmeca y el orégano, más el cromo. Se toma con al menos 2 vasos de agua y por periodos cortos."
+ },
+ "Control One": {
+  "intro": "Silimarina, catequinas, alcachofa, vinagre de manzana y cromo: ocho ingredientes en dos cápsulas antes del desayuno.",
+  "ingredientes": [
+   [
+    "Té verde",
+    "aporta catequinas y polifenoles"
+   ],
+   [
+    "Cardo mariano",
+    "aporta silimarina"
+   ],
+   [
+    "Alcachofa",
+    "aporta cinarina"
+   ],
+   [
+    "Vinagre de manzana",
+    "aporta ácido acético"
+   ],
+   [
+    "Cha de bugre",
+    "extracto botánico sudamericano"
+   ],
+   [
+    "Vitamina C",
+    "vitamina antioxidante"
+   ],
+   [
+    "Cromo",
+    "mineral esencial"
+   ],
+   [
+    "Fibra dietética",
+    "completa la fórmula"
+   ]
+  ],
+  "sinergia": "Las catequinas del té verde y la vitamina C son la parte antioxidante; la silimarina, la alcachofa, el vinagre de manzana y el cha de bugre, la parte botánica; el cromo y la fibra, la parte nutrimental."
+ },
+ "Control Fast": {
+  "intro": "Tlanchalagua, cocolmeca y cola de caballo con goji y Garcinia mangostana, para acompañar tu plan de alimentación y ejercicio.",
+  "ingredientes": [
+   [
+    "Tlanchalagua",
+    "planta de la herbolaria mexicana"
+   ],
+   [
+    "Cocolmeca",
+    "aporta saponinas"
+   ],
+   [
+    "Cola de caballo",
+    "aporta sílice y flavonoides"
+   ],
+   [
+    "Extracto estandarizado de goji",
+    "aporta polisacáridos y carotenoides"
+   ],
+   [
+    "Garcinia mangostana",
+    "aporta xantonas"
+   ]
+  ],
+  "sinergia": "Tres extractos de la herbolaria mexicana se combinan con los polisacáridos del goji y las xantonas de la Garcinia mangostana."
+ },
+ "Energy Max": {
+  "intro": "Ginseng, guaraná, damiana y vitaminas B1, B2, B6 y B12 en dos capletas en ayunas.",
+  "ingredientes": [
+   [
+    "Guaraná",
+    "aporta cafeína natural"
+   ],
+   [
+    "Ginseng",
+    "aporta ginsenósidos"
+   ],
+   [
+    "Damiana de California",
+    "aporta flavonoides"
+   ],
+   [
+    "Vitamina B1",
+    "tiamina"
+   ],
+   [
+    "Vitamina B2",
+    "riboflavina"
+   ],
+   [
+    "Vitamina B6",
+    "piridoxina"
+   ],
+   [
+    "Vitamina B12",
+    "cobalamina"
+   ]
+  ],
+  "sinergia": "La cafeína natural del guaraná se combina con los ginsenósidos del ginseng y la damiana, junto con cuatro vitaminas del complejo B."
+ },
+ "Fiber Tabs": {
+  "intro": "Nopal, salvado de trigo y cáscara de soya: fibra soluble e insoluble en una capleta.",
+  "ingredientes": [
+   [
+    "Nopal",
+    "aporta fibra soluble: mucílagos y pectina"
+   ],
+   [
+    "Salvado de trigo y cáscara de soya",
+    "aportan fibra insoluble"
+   ],
+   [
+    "Ajonjolí",
+    "aporta ácidos grasos esenciales, lignanos y minerales"
+   ],
+   [
+    "Cuachalalate",
+    "corteza que aporta triterpenos"
+   ],
+   [
+    "Cereza de fitolaca",
+    "extracto botánico"
+   ],
+   [
+    "Hoja sen",
+    "aporta senósidos, de efecto laxante"
+   ]
+  ],
+  "sinergia": "La fibra soluble del nopal retiene agua y la insoluble del trigo y la soya aporta volumen. Por eso cada capleta se toma con un vaso completo de agua."
+ },
+ "Memory Kids": {
+  "intro": "Ácido glutámico, inositol, complejo B, hierro, zinc, magnesio y yodo: 15 nutrientes en una sola fórmula.",
+  "ingredientes": [
+   [
+    "Ácido glutámico",
+    "aminoácido"
+   ],
+   [
+    "Inositol",
+    "nutriente relacionado con el complejo B"
+   ],
+   [
+    "Vitamina B1, ácido nicotínico, pantotenato de calcio, biotina, ácido fólico y vitamina B12",
+    "seis vitaminas del complejo B"
+   ],
+   [
+    "Vitaminas A, C y D",
+    "tres vitaminas esenciales"
+   ],
+   [
+    "Hierro (sulfato ferroso), zinc y magnesio",
+    "tres minerales esenciales"
+   ],
+   [
+    "Yoduro de potasio",
+    "fuente de yodo"
+   ]
+  ],
+  "sinergia": "La vitamina C favorece la absorción del hierro, y por eso van juntos. El complejo B, el ácido glutámico y el inositol se suman al zinc, el magnesio y el yodo."
+ },
+ "Omega Plus": {
+  "intro": "Omega 3, 6 y 9 con EPA y Salvia hispanica en dos cápsulas al día.",
+  "ingredientes": [
+   [
+    "Ácidos grasos omega 3",
+    "poliinsaturados y esenciales: se obtienen de la alimentación"
+   ],
+   [
+    "EPA",
+    "ácido eicosapentaenoico, un tipo específico de omega 3"
+   ],
+   [
+    "Ácidos grasos omega 6",
+    "poliinsaturados, también esenciales"
+   ],
+   [
+    "Ácidos grasos omega 9",
+    "monoinsaturados"
+   ],
+   [
+    "Chía (Salvia hispanica)",
+    "fuente vegetal de omega 3, fibra y antioxidantes"
+   ]
+  ],
+  "sinergia": "La fórmula reúne los tres tipos de ácidos grasos y lleva omega 3 de dos formas: el EPA y el omega 3 vegetal de la Salvia hispanica."
+ },
+ "Sweet Free": {
+  "intro": "Wereke, cáscara sagrada y polinicotinato de cromo, para quien ya decidió bajarle al azúcar.",
+  "ingredientes": [
+   [
+    "Wereke",
+    "planta de Sonora de uso tradicional"
+   ],
+   [
+    "Polinicotinato de cromo",
+    "cromo unido a niacina, un mineral esencial"
+   ],
+   [
+    "Cáscara sagrada",
+    "aporta cascarósidos, de efecto laxante"
+   ]
+  ],
+  "sinergia": "El wereke y el polinicotinato de cromo son la base de la fórmula, y la cáscara sagrada la completa."
+ },
+ "Star Bone": {
+  "intro": "Glucosamina, condroitina, MSM y calcio de coral: cuatro nutrientes que normalmente se compran por separado.",
+  "ingredientes": [
+   [
+    "Glucosamina",
+    "aminoazúcar presente de forma natural en el organismo"
+   ],
+   [
+    "Condroitina",
+    "glucosaminoglucano presente de forma natural en el organismo"
+   ],
+   [
+    "MSM (metilsulfonilmetano)",
+    "compuesto de azufre orgánico"
+   ],
+   [
+    "Calcio de coral",
+    "fuente mineral de calcio"
+   ]
+  ],
+  "sinergia": "La glucosamina y la condroitina suelen formularse juntas; aquí se suman el azufre orgánico del MSM y el calcio de coral."
+ },
+ "Fiber Balance": {
+  "intro": "Psyllium, goma guar, cebada y trigo con Lactobacillus acidophilus: fibra y probiótico en el mismo vaso.",
+  "ingredientes": [
+   [
+    "Psyllium y goma guar",
+    "fibra soluble que forma un gel con el agua"
+   ],
+   [
+    "Cebada",
+    "aporta betaglucanos"
+   ],
+   [
+    "Trigo y celulosa",
+    "aportan fibra insoluble"
+   ],
+   [
+    "Lactobacillus acidophilus",
+    "probiótico"
+   ],
+   [
+    "Cáscara de naranja, semilla de toronja y ácido cítrico",
+    "la parte cítrica de la fórmula"
+   ],
+   [
+    "Carbonato de calcio, óxido de magnesio, sulfato de cobre y magnesio, y polinicotinato de cromo",
+    "los minerales"
+   ],
+   [
+    "Vitamina C, vitamina D y betacaroteno",
+    "las vitaminas y el carotenoide"
+   ]
+  ],
+  "sinergia": "El psyllium y la goma guar retienen agua, el trigo y la celulosa dan volumen, y el Lactobacillus acidophilus acompaña a la fibra."
+ },
+ "Power Milk": {
+  "intro": "Suero de leche, caseína, soya y colágeno hidrolizado en un batido sabor galleta.",
+  "ingredientes": [
+   [
+    "Suero de leche",
+    "proteína de absorción rápida"
+   ],
+   [
+    "Caseína láctica y caseinato de calcio",
+    "proteínas de absorción lenta"
+   ],
+   [
+    "Proteína de soya",
+    "proteína vegetal completa"
+   ],
+   [
+    "Leche descremada",
+    "proteína láctea"
+   ],
+   [
+    "Colágeno hidrolizado",
+    "péptidos de colágeno"
+   ],
+   [
+    "L-carnitina",
+    "compuesto derivado de aminoácidos"
+   ],
+   [
+    "Levadura de cerveza",
+    "aporta vitaminas del complejo B"
+   ],
+   [
+    "Lecitina de soya",
+    "aporta fosfolípidos"
+   ],
+   [
+    "Salvado de maíz, soya y avena",
+    "aporta fibra"
+   ],
+   [
+    "Extracto de malta",
+    "fuente de carbohidratos"
+   ]
+  ],
+  "sinergia": "El suero de leche se absorbe rápido y la caseína, lento. Con la soya y el colágeno hidrolizado, reúnes cuatro fuentes de proteína en un vaso, más L-carnitina y complejo B."
+ },
+ "Power Shake": {
+  "intro": "Suero de leche, aislado de soya, colágeno hidrolizado y L-carnitina con 12 vitaminas, en vainilla, chocolate o fresa.",
+  "ingredientes": [
+   [
+    "Suero de leche",
+    "proteína de absorción rápida con aminoácidos esenciales"
+   ],
+   [
+    "Aislado de proteína de soya",
+    "proteína vegetal completa"
+   ],
+   [
+    "Colágeno hidrolizado",
+    "péptidos de colágeno"
+   ],
+   [
+    "L-carnitina",
+    "compuesto derivado de aminoácidos"
+   ],
+   [
+    "Vitaminas B1, B2, B3, B6 y B12, biotina y ácido fólico",
+    "siete vitaminas del complejo B"
+   ],
+   [
+    "Vitaminas A, C, D, E y K",
+    "cinco vitaminas más"
+   ],
+   [
+    "Lecitina de soya y levadura de cerveza",
+    "aportan fosfolípidos y complejo B"
+   ],
+   [
+    "Salvado de maíz, soya y avena, y celulosa",
+    "aportan fibra"
+   ],
+   [
+    "Minerales",
+    "complementan la fórmula"
+   ],
+   [
+    "Goma xantana, maltodextrina y saborizante",
+    "dan la textura y el sabor"
+   ]
+  ],
+  "sinergia": "El suero de leche y el aislado de soya aportan los aminoácidos esenciales que complementan al colágeno hidrolizado, y las vitaminas del complejo B, la L-carnitina y la fibra completan el batido."
+ },
+ "Rica Leche": {
+  "intro": "Aislado de proteína de soya con calcio, vitamina D, zinc y Lactobacillus acidophilus.",
+  "ingredientes": [
+   [
+    "Aislado de proteína de soya",
+    "proteína vegetal completa"
+   ],
+   [
+    "Calcio",
+    "mineral esencial"
+   ],
+   [
+    "Vitamina D",
+    "la vitamina que acompaña al calcio"
+   ],
+   [
+    "Vitamina A",
+    "vitamina liposoluble"
+   ],
+   [
+    "Zinc",
+    "mineral esencial"
+   ],
+   [
+    "Lactobacillus acidophilus",
+    "probiótico"
+   ]
+  ],
+  "sinergia": "El calcio y la vitamina D van juntos porque la vitamina D favorece la absorción del calcio. La soya aporta la proteína y el Lactobacillus acidophilus, el probiótico."
+ },
+ "Super Leche": {
+  "intro": "Calcio, magnesio, hierro, zinc, selenio y 12 vitaminas con fibra de maíz, soya y avena.",
+  "ingredientes": [
+   [
+    "Fosfato y pantotenato de calcio",
+    "aportan calcio; el pantotenato también aporta vitamina B5"
+   ],
+   [
+    "Óxido y sulfato de magnesio",
+    "dos fuentes de magnesio"
+   ],
+   [
+    "Pirofosfato férrico y fumarato ferroso",
+    "dos fuentes de hierro"
+   ],
+   [
+    "Zinc, cobre, selenio y fosfato de potasio",
+    "más minerales esenciales"
+   ],
+   [
+    "Vitaminas B1, B2, B3, B6 y B12, biotina y ácido fólico",
+    "complejo B"
+   ],
+   [
+    "Vitaminas A, C, D, E y K",
+    "cinco vitaminas más"
+   ],
+   [
+    "Salvado de maíz, soya y avena, y celulosa",
+    "aportan fibra"
+   ],
+   [
+    "Lecitina de soya y levadura de cerveza",
+    "aportan fosfolípidos y complejo B"
+   ]
+  ],
+  "sinergia": "La vitamina D favorece la absorción del calcio y la vitamina C, la del hierro. Por eso vitaminas y minerales van en la misma fórmula, junto con la fibra de los tres salvados."
+ },
+ "Star Coffe": {
+  "intro": "Café sabor capuchino con Ganoderma lucidum, L-carnitina, biotina y fosfato de potasio.",
+  "ingredientes": [
+   [
+    "Café",
+    "aporta cafeína"
+   ],
+   [
+    "Ganoderma lucidum",
+    "también llamado reishi; aporta betaglucanos y triterpenos"
+   ],
+   [
+    "L-carnitina",
+    "compuesto derivado de aminoácidos"
+   ],
+   [
+    "Biotina",
+    "vitamina del complejo B"
+   ],
+   [
+    "Fosfato de potasio",
+    "aporta fósforo y potasio, dos minerales esenciales"
+   ]
+  ],
+  "sinergia": "La cafeína del café se combina con los compuestos del Ganoderma lucidum, y la L-carnitina, la biotina y el fosfato de potasio completan la taza."
+ },
+ "Shape Maker": {
+  "intro": "Café descafeinado con Garcinia cambogia, té verde, L-carnitina y coenzima Q10.",
+  "ingredientes": [
+   [
+    "Garcinia cambogia",
+    "aporta ácido hidroxicítrico"
+   ],
+   [
+    "Té verde",
+    "aporta catequinas y polifenoles"
+   ],
+   [
+    "L-carnitina",
+    "compuesto derivado de aminoácidos"
+   ],
+   [
+    "Polinicotinato de cromo",
+    "mineral esencial unido a niacina"
+   ],
+   [
+    "Coenzima Q10",
+    "también llamada ubiquinona"
+   ],
+   [
+    "Hoodia gordonii y frijol blanco",
+    "dos extractos botánicos"
+   ],
+   [
+    "Alga chlorella y semillas de girasol",
+    "la parte nutritiva y antioxidante"
+   ],
+   [
+    "Lactobacillus acidophilus",
+    "probiótico"
+   ],
+   [
+    "Café descafeinado",
+    "la base de la bebida"
+   ]
+  ],
+  "sinergia": "El café descafeinado es la base que reúne las catequinas del té verde, la Garcinia cambogia, la L-carnitina, el cromo y un probiótico en una sola taza."
+ },
+ "Energy Gel": {
+  "intro": "Árnica, alcanfor, glicerina y vitamina E en un gel para masaje. Es solo para la piel: no se toma.",
+  "ingredientes": [
+   [
+    "Extracto de árnica",
+    "extracto botánico clásico de los geles para masaje"
+   ],
+   [
+    "Alcanfor",
+    "da la sensación refrescante"
+   ],
+   [
+    "Glicerina",
+    "ingrediente humectante"
+   ],
+   [
+    "Vitamina E",
+    "también llamada tocoferol; antioxidante de uso cosmético"
+   ],
+   [
+    "Cola de caballo",
+    "aporta sílice"
+   ],
+   [
+    "Alcohol",
+    "ayuda a que el gel se seque rápido"
+   ]
+  ],
+  "sinergia": "El alcanfor da la frescura, la glicerina y la vitamina E humectan la piel, y la árnica y la cola de caballo aportan los extractos botánicos."
+ },
+ "Magic Gel": {
+  "intro": "Algas marinas, kelp, malva, vitamina E y glicerina para tu rutina de cuidado, por la mañana y por la noche. Es de uso externo.",
+  "ingredientes": [
+   [
+    "Algas marinas y kelp",
+    "aportan polisacáridos y minerales"
+   ],
+   [
+    "Malva",
+    "aporta mucílagos"
+   ],
+   [
+    "Agua de rosas",
+    "aporta compuestos aromáticos"
+   ],
+   [
+    "Cola de caballo",
+    "aporta sílice"
+   ],
+   [
+    "Vitamina E",
+    "antioxidante de uso cosmético"
+   ],
+   [
+    "Glicerina",
+    "ingrediente humectante"
+   ],
+   [
+    "Té verde",
+    "aporta catequinas y polifenoles"
+   ],
+   [
+    "Ruda y alcanfor",
+    "extracto botánico y sensación refrescante"
+   ]
+  ],
+  "sinergia": "La glicerina y la vitamina E humectan, los mucílagos de la malva y los polisacáridos de las algas dan suavidad, y el té verde suma sus polifenoles."
+ }
+}

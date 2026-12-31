@@ -352,6 +352,7 @@ def init_db() -> None:
         _init_review_tables(conn)
         _init_staff_onboarding(conn)
         _init_belen_relay(conn)
+        _init_serious_cases(conn)
         _init_voice_tables(conn)
         conn.execute(
             """
@@ -3132,6 +3133,39 @@ def _init_belen_relay(conn) -> None:
     )
     # Consultas de distribuidores que responde Belén: "puntos" o "comisiones" (las comisiones las calcula el equipo).
     _ensure_column(conn, "points_requests", "topic", "topic TEXT NOT NULL DEFAULT 'puntos'")
+
+
+def _init_serious_cases(conn) -> None:
+    """Quien contó una enfermedad fuerte: si ya aceptó que se le avise a Belén y qué se le pasaría (serious_care.py)."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS serious_cases (
+            phone TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            illness TEXT,
+            about_other INTEGER NOT NULL DEFAULT 0,
+            product TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
+def get_serious_case(phone: str):
+    with _connection() as conn:
+        row = conn.execute("SELECT * FROM serious_cases WHERE phone = ?", (phone,)).fetchone()
+        return dict(row) if row else None
+
+
+def save_serious_case(phone: str, status: str, illness: str = None, about_other: int = None, product: str = None) -> None:
+    """Crea o actualiza el caso; lo que llega en None conserva su valor."""
+    with _connection() as conn:
+        conn.execute(
+            "INSERT INTO serious_cases (phone, status, illness, about_other, product) VALUES (?,?,?,COALESCE(?,0),?) "
+            "ON CONFLICT(phone) DO UPDATE SET status = excluded.status, illness = COALESCE(?, illness), "
+            "about_other = COALESCE(?, about_other), product = COALESCE(?, product), updated_at = CURRENT_TIMESTAMP",
+            (phone, status, illness, about_other, product, illness, about_other, product))
 
 
 def create_remission(media_id: str, caption: str, sent_by: str) -> int:
